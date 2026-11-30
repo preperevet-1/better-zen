@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.63
+// @version        0.14.64
 // ==/UserScript==
 (() => {
   'use strict';
@@ -80,7 +80,7 @@
   const NS = 'http://www.w3.org/1999/xhtml';
   const states = new Map();
   const abort = new AbortController();
-  let observer, timer, startupTimer, originalAddTab, patchedAddTab, groupMenu, destroyed = false, busy = false;
+  let observer, timer, startupTimer, groupMenu, destroyed = false, busy = false;
   const node = (tag, cls, text) => {
     const el = document.createElementNS(NS, tag);
     if (cls) el.className = cls;
@@ -5379,28 +5379,14 @@
       muteZenHaptics(false);
     });
   }
+  const freshTabs = new Set();
   function installInsertionHook() {
-    originalAddTab = gBrowser.addTab;
-    patchedAddTab = function(uri, options = {}) {
-      const tab = originalAddTab.call(this, uri, options);
-      if (!destroyed && tab && !options.skipLoad && options.insertTab !== false &&
-          !options.pinned && !options.essential && !options.tabGroup && !options._forZenEmptyTab) {
-        const strip = activeStrip();
-        queueMicrotask(() => {
-          if (destroyed || !strip || !eligible(tab,strip) || strip !== activeStrip()) return;
-          const state = getState(strip);
-          restoreGroups(strip,state);
-          if (state.assignments.has(tab)) return;
-          const others = tabsIn(strip).filter(other => other !== tab);
-          const firstGroup = others.find(other => state.assignments.has(other));
-          if (firstGroup) gBrowser.moveTabBefore(tab,firstGroup);
-          else if (others.length) gBrowser.moveTabAfter(tab,others.at(-1));
-          render(strip);
-        });
-      }
-      return tab;
-    };
-    gBrowser.addTab = patchedAddTab;
+    gBrowser.tabContainer.addEventListener('TabOpen', event => {
+      const tab = event.target;
+      if (!tab.hasAttribute('pending') && !tab.hasAttribute('zen-empty-tab')) freshTabs.add(tab);
+      schedule();
+    }, {signal:abort.signal});
+    gBrowser.tabContainer.addEventListener('SSTabRestoring', event => freshTabs.delete(event.target), {signal:abort.signal});
   }
   function animateTidy(s) {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return Promise.resolve();
@@ -5519,6 +5505,24 @@
     const counts = new Map();
     for (const name of s.assignments.values()) counts.set(name, (counts.get(name) || 0) + 1);
     for (const [tab, name] of s.assignments) if (counts.get(name) < 2 && !manualTabs.has(tab)) { s.assignments.delete(tab); saveGroup(tab,null); }
+    // Twilight can move a new tab after TabOpen (including floating-urlbar tabs).
+    // Resolve against the final strip and include native groups as boundaries.
+    for (const tab of freshTabs) {
+      if (!tab.isConnected || tab.pinned || tab.group || tab.hasAttribute('zen-glance-tab')) {
+        freshTabs.delete(tab);
+        continue;
+      }
+      if (!eligible(tab,strip)) continue;
+      freshTabs.delete(tab);
+      if (s.assignments.has(tab)) continue;
+      const rows = [...strip.children].filter(el => el !== tab);
+      const boundary = rows.find(el => el.localName === 'tab-group' || (eligible(el,strip) && s.assignments.has(el)));
+      const before = boundary ? rows.slice(0,rows.indexOf(boundary)) : rows;
+      const last = before.filter(el => eligible(el,strip)).at(-1);
+      if (last) gBrowser.moveTabAfter(tab,last);
+      else if (boundary) gBrowser.moveTabBefore(tab,boundary);
+      saveGroup(tab,null,true);
+    }
     const current = tabsIn(strip);
     const loose = current.filter(tab => !s.assignments.has(tab) && !placedLoose.has(tab));
     const blocks = new Map();
@@ -5647,7 +5651,7 @@
         inset: max(10px, 1.2vh) 0 auto !important;
         height: 46px; box-sizing: border-box; max-width: none;
         flex-direction: row; align-items: center; gap: 6px; padding: 0 10px;
-        color: var(--toolbar-color); background: var(--toolbar-bgcolor, Canvas);
+        color: var(--ztt-site-ink,var(--toolbar-color)); background: var(--ztt-site-color,var(--toolbar-bgcolor, Canvas));
         border-radius: 10px 10px 0 0; border-bottom: 1px solid color-mix(in srgb,currentColor 15%,transparent);
         transform: none !important;
       }
@@ -5671,9 +5675,23 @@
       .ztt-glance-field {
         display:flex; align-items:center; gap:3px; flex:1; min-width:0;
         height:32px; padding:0 4px 0 10px; border-radius:7px;
-        background:color-mix(in srgb,currentColor 6%,transparent);
+        background:transparent; position:relative;
       }
-      .ztt-glance-field:focus-within { outline:1px solid AccentColor; }
+      .ztt-glance-field:hover { background:color-mix(in srgb,currentColor 6%,transparent); }
+      .ztt-glance-field input:focus-visible { outline:none !important; box-shadow:none !important; }
+      ${glanceCard} > .zen-glance-sidebar-container:has(.ztt-glance-results:not([hidden])) { contain:none; }
+      .ztt-glance-results {
+        position:absolute; inset:100% 0 auto; z-index:2; padding:6px;
+        background:var(--ztt-site-color,Canvas); border-radius:0 0 10px 10px;
+        box-shadow:0 5px 15px #0002;
+      }
+      .ztt-glance-results button { display:block; width:100%; text-align:start; color:inherit;
+        background:transparent; border:0; padding:8px; font:menu; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .ztt-glance-results button:is(:hover,[data-active]) { background:color-mix(in srgb,currentColor 9%,transparent); }
+      #tabbrowser-tabpanels .browserSidebarContainer { transition:box-shadow 225ms ease; }
+      #tabbrowser-tabpanels:has(.zen-glance-overlay:not([fade-out="true"])) .browserSidebarContainer {
+        box-shadow:0 0 0 transparent !important;
+      }
       .ztt-glance-field input {
         flex:1; min-width:0; font:menu; color:inherit; border:0;
         outline:none; background:transparent; text-overflow:ellipsis;
@@ -7553,6 +7571,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
   }
 
   function installGlanceToolbar() {
+    const {PrivateBrowsingUtils} = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
     const root = document.getElementById('zen-main-app-wrapper');
     if (!root) return;
     const bars = new Map();
@@ -7583,17 +7602,69 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       input.type = 'text';
       input.setAttribute('aria-label','Address or search');
       input.spellcheck = false;
-      input.onfocus = () => { input.value = browser.currentURI?.spec || ''; input.select(); };
-      input.onblur = () => update();
+      const results = node('div','ztt-glance-results');
+      results.hidden = true;
+      let queryId = 0, active = -1;
+      async function suggest(term) {
+        const id = ++queryId;
+        active = -1;
+        const links = new Map();
+        for (const tab of gBrowser.tabs) {
+          const url = tab.linkedBrowser?.currentURI?.spec;
+          if (url && /^https?:/.test(url) && tab.linkedBrowser !== browser) links.set(url,tab.label);
+        }
+        if (!PrivateBrowsingUtils.isWindowPrivate(window)) {
+          try {
+            const {PlacesUtils} = ChromeUtils.importESModule('resource://gre/modules/PlacesUtils.sys.mjs');
+            const db = await PlacesUtils.promiseDBConnection();
+            const rows = await db.executeCached(
+              "SELECT url,title FROM moz_places WHERE hidden=0 AND visit_count>0 AND (url LIKE 'http://%' OR url LIKE 'https://%') AND (instr(lower(url),:q)>0 OR instr(lower(title),:q)>0) ORDER BY frecency DESC LIMIT 6",
+              {q:term.toLowerCase()});
+            for (const row of rows) links.set(row.getResultByName('url'),row.getResultByName('title'));
+          } catch {}
+        }
+        if (id !== queryId || document.activeElement !== input) return;
+        results.replaceChildren();
+        function add(label,value) {
+          const btn = node('button','',label);
+          btn.type = 'button'; btn.tabIndex = -1; btn.dataset.value = value;
+          btn.onmousedown = event => event.preventDefault();
+          btn.onclick = () => navigate(value);
+          results.append(btn);
+        }
+        if (term.trim()) add(term,term);
+        for (const [url,title] of links) {
+          const host = URL.parse(url)?.host;
+          if (!host || !(url+' '+title).toLowerCase().includes(term.toLowerCase())) continue;
+          add((title || host)+' — '+host,url);
+          if (results.childElementCount >= 5) break;
+        }
+        if (!results.childElementCount) add(browser.contentTitle || input.value,input.value);
+        results.hidden = false;
+      }
+      input.onfocus = () => { input.value = browser.currentURI?.spec || ''; input.select(); suggest(''); };
+      input.oninput = () => suggest(input.value);
+      input.onblur = () => { ++queryId; results.hidden = true; update(); };
       input.onkeydown = event => {
         if (event.isComposing) return;
         if (event.key === 'Escape') {
           event.stopPropagation(); event.preventDefault(); browser.focus(); return;
         }
-        if (event.key !== 'Enter' || !input.value.trim()) return;
+        if (!results.hidden && ['ArrowUp','ArrowDown'].includes(event.key)) {
+          event.preventDefault();
+          const rows = [...results.children];
+          active = (active + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
+          rows.forEach((row,i) => row.toggleAttribute('data-active',i === active));
+          return;
+        }
+        if (event.key !== 'Enter') return;
         event.preventDefault(); event.stopPropagation();
+        navigate(results.children[active]?.dataset.value || input.value);
+      };
+      function navigate(value) {
+        if (!value.trim()) return;
         try {
-          const fixup = Services.uriFixup.getFixupURIInfo(input.value.trim(),
+          const fixup = Services.uriFixup.getFixupURIInfo(value.trim(),
             Ci.nsIURIFixup.FIXUP_FLAG_ALLOW_KEYWORD_LOOKUP |
             (PrivateBrowsingUtils.isWindowPrivate(window) ? Ci.nsIURIFixup.FIXUP_FLAG_PRIVATE_CONTEXT : 0));
           const uri = fixup.preferredURI;
@@ -7615,11 +7686,36 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
           'unified-extensions-view',settings);
       });
       settings.hidden = !!bar.closest('#zen-glance-detached');
-      field.append(input,copy,settings);
+      field.append(input,copy,settings,results);
       content.append(field);
       bar.prepend(content);
+      let sampledPage, sampledURL;
+      async function tint(page) {
+        if (!page) return;
+        try {
+          const {width} = browser.getBoundingClientRect();
+          if (!width) return;
+          const bitmap = await page.drawSnapshot(new DOMRect(0,2,width,8),.25,'#ffffff');
+          try {
+            if (!bar.isConnected || page !== browser.browsingContext?.currentWindowGlobal) return;
+            const canvas = node('canvas'); canvas.width = 9; canvas.height = 1;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(bitmap,0,0,9,1);
+            const pixels = ctx.getImageData(0,0,9,1).data;
+            const colors = Array.from({length:9},(_,i)=>Array.from(pixels.slice(i*4,i*4+3)));
+            colors.sort((a,b)=>a.reduce((x,y)=>x+y)-b.reduce((x,y)=>x+y));
+            const [r,g,b] = colors[4];
+            bar.style.setProperty('--ztt-site-color',`rgb(${r},${g},${b})`);
+            bar.style.setProperty('--ztt-site-ink',.2126*r+.7152*g+.0722*b > 145 ? '#222' : '#fff');
+          } finally { bitmap.close(); }
+        } catch {}
+      }
       function update() {
         const uri = browser.currentURI;
+        const page = browser.browsingContext?.currentWindowGlobal;
+        if (page && !browser.webProgress?.isLoadingDocument && (page !== sampledPage || uri?.spec !== sampledURL)) {
+          sampledPage = page; sampledURL = uri?.spec; tint(page);
+        }
         if (document.activeElement !== input) {
           let address = uri?.spec || '';
           try { address = uri.displayHost || address; } catch {}
@@ -7799,7 +7895,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     destroyed = true; abort.abort(); observer?.disconnect(); clearTimeout(timer); clearTimeout(startupTimer);
     for (const s of states.values()) { removeHeaders(s); unmountControl(s); }
     states.clear(); style.remove(); groupMenu?.remove();
-    if (gBrowser.addTab === patchedAddTab) gBrowser.addTab = originalAddTab;
+    freshTabs.clear();
     if (window.ZenTidyTabs?.destroy === destroy) delete window.ZenTidyTabs;
   }
   window.ZenTidyTabs = { destroy, tidy:() => { const strip = activeStrip(); if (strip) return tidy(strip); } };
