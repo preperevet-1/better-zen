@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.64
+// @version        0.14.65
 // ==/UserScript==
 (() => {
   'use strict';
@@ -5636,7 +5636,7 @@
       #zen-loading-progress-bar { display: none !important; }
       ${glanceCard} .browserStack {
         margin-block: max(10px, 1.2vh) !important;
-        border-radius: 10px !important;
+        border-radius: 17px !important; corner-shape: squircle;
         box-shadow: 0 6px 24px rgb(0 0 0 / 35%) !important;
         outline: 1px solid rgb(255 255 255 / 12%);
         outline-offset: -1px;
@@ -5652,7 +5652,7 @@
         height: 46px; box-sizing: border-box; max-width: none;
         flex-direction: row; align-items: center; gap: 6px; padding: 0 10px;
         color: var(--ztt-site-ink,var(--toolbar-color)); background: var(--ztt-site-color,var(--toolbar-bgcolor, Canvas));
-        border-radius: 10px 10px 0 0; border-bottom: 1px solid color-mix(in srgb,currentColor 15%,transparent);
+        border-radius: 17px 17px 0 0; corner-shape: squircle; border-bottom: 1px solid color-mix(in srgb,currentColor 15%,transparent);
         transform: none !important;
       }
       ${glanceCard} .zen-glance-sidebar-container :is(toolbarbutton,.ztt-glance-nav) {
@@ -5671,22 +5671,28 @@
         width: 16px !important; height: 16px !important; padding: 0 !important;
       }
       ${glanceCard} .zen-glance-sidebar-split .toolbarbutton-icon { transform: scale(1.22); }
+      ${glanceCard} .zen-glance-sidebar-container :is(.ztt-glance-nav img,.toolbarbutton-icon) {
+        -moz-context-properties:fill,fill-opacity; fill:currentColor; fill-opacity:.78;
+      }
       .ztt-glance-nav:disabled { opacity: .35; }
       .ztt-glance-field {
-        display:flex; align-items:center; gap:3px; flex:1; min-width:0;
-        height:32px; padding:0 4px 0 10px; border-radius:7px;
+        display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; column-gap:3px; flex:1; min-width:0;
+        grid-template-rows:32px; height:32px; padding:0 4px 0 10px; border-radius:10px;
         background:transparent; position:relative;
       }
       .ztt-glance-field:hover { background:color-mix(in srgb,currentColor 6%,transparent); }
       .ztt-glance-field input:focus-visible { outline:none !important; box-shadow:none !important; }
       ${glanceCard} > .zen-glance-sidebar-container:has(.ztt-glance-results:not([hidden])) { contain:none; }
-      .ztt-glance-results {
-        position:absolute; inset:100% 0 auto; z-index:2; padding:6px;
-        background:var(--ztt-site-color,Canvas); border-radius:0 0 10px 10px;
-        box-shadow:0 5px 15px #0002;
+      .ztt-glance-field:has(.ztt-glance-results:not([hidden])) {
+        height:auto; align-self:flex-start; margin-top:7px; z-index:2;
+        border-radius:13px; overflow:hidden;
+        background:color-mix(in srgb,var(--ztt-site-color,Canvas) 95%,currentColor);
+        box-shadow:0 5px 16px #0002;
       }
+      .ztt-glance-results { grid-column:1/-1; padding:3px 2px 6px 0; min-width:0; }
       .ztt-glance-results button { display:block; width:100%; text-align:start; color:inherit;
-        background:transparent; border:0; padding:8px; font:menu; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        background:transparent; border:0; border-radius:9px; padding:8px; font:menu;
+        overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
       .ztt-glance-results button:is(:hover,[data-active]) { background:color-mix(in srgb,currentColor 9%,transparent); }
       #tabbrowser-tabpanels .browserSidebarContainer { transition:box-shadow 225ms ease; }
       #tabbrowser-tabpanels:has(.zen-glance-overlay:not([fade-out="true"])) .browserSidebarContainer {
@@ -7676,7 +7682,9 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       };
       const copy = makeButton('Copy link','zen-icons/link', () => {
         const uri = browser.currentURI;
-        if (uri) Cc['@mozilla.org/widget/clipboardhelper;1'].getService(Ci.nsIClipboardHelper).copyString(uri.spec);
+        if (!uri) return;
+        Cc['@mozilla.org/widget/clipboardhelper;1'].getService(Ci.nsIClipboardHelper).copyString(uri.spec);
+        window.gZenUIManager.showToast('zen-copy-urls-confirmation',{l10nArgs:{count:1},timeout:3000});
       });
       const settings = makeButton('Site settings and extensions','zen-icons/permissions', event => {
         const tab = gBrowser.getTabForBrowser(browser);
@@ -7689,15 +7697,16 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       field.append(input,copy,settings,results);
       content.append(field);
       bar.prepend(content);
-      let sampledPage, sampledURL;
+      let sampledPage, sampledURL, loadingSample, tintRequest = 0;
       async function tint(page) {
         if (!page) return;
+        const request = ++tintRequest;
         try {
           const {width} = browser.getBoundingClientRect();
           if (!width) return;
           const bitmap = await page.drawSnapshot(new DOMRect(0,2,width,8),.25,'#ffffff');
           try {
-            if (!bar.isConnected || page !== browser.browsingContext?.currentWindowGlobal) return;
+            if (request !== tintRequest || !bar.isConnected || page !== browser.browsingContext?.currentWindowGlobal) return;
             const canvas = node('canvas'); canvas.width = 9; canvas.height = 1;
             const ctx = canvas.getContext('2d');
             ctx.drawImage(bitmap,0,0,9,1);
@@ -7713,8 +7722,9 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       function update() {
         const uri = browser.currentURI;
         const page = browser.browsingContext?.currentWindowGlobal;
-        if (page && !browser.webProgress?.isLoadingDocument && (page !== sampledPage || uri?.spec !== sampledURL)) {
-          sampledPage = page; sampledURL = uri?.spec; tint(page);
+        const loading = !!browser.webProgress?.isLoadingDocument;
+        if (page && (page !== sampledPage || uri?.spec !== sampledURL || (loadingSample && !loading))) {
+          sampledPage = page; sampledURL = uri?.spec; loadingSample = loading; tint(page);
         }
         if (document.activeElement !== input) {
           let address = uri?.spec || '';
@@ -7736,6 +7746,18 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
         if (!bars.size) { clearInterval(refreshTimer); refreshTimer = 0; }
       },350);
     }
+    const progress = {
+      onLocationChange(changedBrowser) {
+        for (const [bar,entry] of bars) {
+          if (bar.parentElement?.querySelector('browser') === changedBrowser) entry.update();
+        }
+      },
+      onStateChange(changedBrowser, webProgress, request, flags) {
+        if (webProgress?.isTopLevel && (flags & Ci.nsIWebProgressListener.STATE_STOP))
+          this.onLocationChange(changedBrowser);
+      }
+    };
+    gBrowser.addTabsProgressListener(progress);
     const selector = '.zen-glance-sidebar-container';
     function scan(element) {
       if (element.nodeType !== 1) return;
@@ -7750,6 +7772,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     observer.observe(root,{childList:true});
     scan(root);
     abort.signal.addEventListener('abort', () => {
+      gBrowser.removeTabsProgressListener(progress);
       observer.disconnect(); clearInterval(refreshTimer);
       for (const {nodes} of bars.values()) nodes.forEach(el => el.remove());
       bars.clear();
