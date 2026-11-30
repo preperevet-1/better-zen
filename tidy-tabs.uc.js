@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.62
+// @version        0.14.63
 // ==/UserScript==
 (() => {
   'use strict';
@@ -5382,22 +5382,21 @@
   function installInsertionHook() {
     originalAddTab = gBrowser.addTab;
     patchedAddTab = function(uri, options = {}) {
-      let insertionStrip;
-      if (!destroyed && !options.pinned && !options.essential && !options._forZenEmptyTab &&
-          !options.tabGroup && options.insertTab !== false && !options.skipLoad &&
-          options.tabIndex == null && options.elementIndex == null &&
-          (!options.zenWorkspaceId || options.zenWorkspaceId === gZenWorkspaces.activeWorkspace)) {
-        const strip = activeStrip();
-        const state = states.get(strip);
-        const firstGrouped = state?.assignments.size && tabsIn(strip).find(tab => state.assignments.has(tab));
-        if (firstGrouped && Number.isInteger(firstGrouped.index)) {
-          insertionStrip = strip;
-          options = {...options, tabIndex:firstGrouped.index, relatedToCurrent:false};
-        }
-      }
       const tab = originalAddTab.call(this, uri, options);
-      if (insertionStrip && tab && eligible(tab,insertionStrip)) {
-        render(insertionStrip);
+      if (!destroyed && tab && !options.skipLoad && options.insertTab !== false &&
+          !options.pinned && !options.essential && !options.tabGroup && !options._forZenEmptyTab) {
+        const strip = activeStrip();
+        queueMicrotask(() => {
+          if (destroyed || !strip || !eligible(tab,strip) || strip !== activeStrip()) return;
+          const state = getState(strip);
+          restoreGroups(strip,state);
+          if (state.assignments.has(tab)) return;
+          const others = tabsIn(strip).filter(other => other !== tab);
+          const firstGroup = others.find(other => state.assignments.has(other));
+          if (firstGroup) gBrowser.moveTabBefore(tab,firstGroup);
+          else if (others.length) gBrowser.moveTabAfter(tab,others.at(-1));
+          render(strip);
+        });
       }
       return tab;
     };
@@ -5640,13 +5639,13 @@
       }
       ${glanceCard} .browserStack[ztt-expanding] { margin-block: 0 !important; }
       ${glanceCard}:has(> .zen-glance-sidebar-container) .browserStack:not([ztt-expanding]) {
-        margin-top: calc(max(10px, 1.2vh) + 38px) !important;
+        margin-top: calc(max(10px, 1.2vh) + 46px) !important;
         border-start-start-radius: 0 !important;
         border-start-end-radius: 0 !important;
       }
       ${glanceCard} > .zen-glance-sidebar-container {
         inset: max(10px, 1.2vh) 0 auto !important;
-        height: 38px; box-sizing: border-box; max-width: none;
+        height: 46px; box-sizing: border-box; max-width: none;
         flex-direction: row; align-items: center; gap: 6px; padding: 0 10px;
         color: var(--toolbar-color); background: var(--toolbar-bgcolor, Canvas);
         border-radius: 10px 10px 0 0; border-bottom: 1px solid color-mix(in srgb,currentColor 15%,transparent);
@@ -5668,31 +5667,21 @@
         width: 16px !important; height: 16px !important; padding: 0 !important;
       }
       ${glanceCard} .zen-glance-sidebar-split .toolbarbutton-icon { transform: scale(1.22); }
-      button.ztt-glance-caption {
-        cursor: text; text-align: start; color: inherit; border: 0; background: transparent;
-        padding: 4px 6px; border-radius: 5px;
-      }
-      button.ztt-glance-caption:hover { background: color-mix(in srgb,currentColor 6%,transparent); }
       .ztt-glance-nav:disabled { opacity: .35; }
-      .ztt-glance-caption { flex: 1; min-width: 0; margin-inline: 6px; font: menu; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .ztt-glance-caption span { opacity: .65; }
-      @media (prefers-reduced-motion: no-preference) {
-        ${glanceCard} .zen-glance-sidebar-container toolbarbutton {
-          animation: ztt-peek-glance-button 320ms cubic-bezier(.2,.95,.35,1.15) backwards;
-        }
-        ${glanceCard} .zen-glance-sidebar-container toolbarbutton {
-          transition: background-color 100ms ease, scale 130ms ease-out;
-        }
-        ${glanceCard} .zen-glance-sidebar-container toolbarbutton:not([disabled]):hover {
-          scale: 1.07;
-        }
-        ${glanceCard} toolbarbutton:nth-child(2) { animation-delay: 50ms; }
-        ${glanceCard} toolbarbutton:nth-child(3) { animation-delay: 100ms; }
-        @keyframes ztt-peek-glance-button {
-          from { scale: .4; opacity: 0; }
-          to { scale: 1; opacity: 1; }
-        }
+      .ztt-glance-field {
+        display:flex; align-items:center; gap:3px; flex:1; min-width:0;
+        height:32px; padding:0 4px 0 10px; border-radius:7px;
+        background:color-mix(in srgb,currentColor 6%,transparent);
       }
+      .ztt-glance-field:focus-within { outline:1px solid AccentColor; }
+      .ztt-glance-field input {
+        flex:1; min-width:0; font:menu; color:inherit; border:0;
+        outline:none; background:transparent; text-overflow:ellipsis;
+      }
+      ${glanceCard} .zen-glance-sidebar-container toolbarbutton {
+        animation:none !important; transition:none !important; scale:1 !important;
+      }
+      ${glanceCard} .zen-glance-sidebar-container { opacity:1 !important; }
 
     :root {
       --ztt-playing-icon:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2016%2016%22%3E%3Cg%20transform%3D%22translate%280%208%29%22%20fill%3D%22context-fill%22%3E%3Crect%20x%3D%221%22%20y%3D%22-3.0%22%20width%3D%222%22%20height%3D%226%22%20rx%3D%221%22%3E%3Canimate%20attributeName%3D%22y%22%20values%3D%22-3.0%3B-1%3B-3.0%22%20dur%3D%220.62s%22%20repeatCount%3D%22indefinite%22%2F%3E%3Canimate%20attributeName%3D%22height%22%20values%3D%226%3B2%3B6%22%20dur%3D%220.62s%22%20repeatCount%3D%22indefinite%22%2F%3E%3C%2Frect%3E%3Crect%20x%3D%224%22%20y%3D%22-5.5%22%20width%3D%222%22%20height%3D%2211%22%20rx%3D%221%22%3E%3Canimate%20attributeName%3D%22y%22%20values%3D%22-5.5%3B-1%3B-5.5%22%20dur%3D%220.69s%22%20repeatCount%3D%22indefinite%22%2F%3E%3Canimate%20attributeName%3D%22height%22%20values%3D%2211%3B2%3B11%22%20dur%3D%220.69s%22%20repeatCount%3D%22indefinite%22%2F%3E%3C%2Frect%3E%3Crect%20x%3D%227%22%20y%3D%22-4.0%22%20width%3D%222%22%20height%3D%228%22%20rx%3D%221%22%3E%3Canimate%20attributeName%3D%22y%22%20values%3D%22-4.0%3B-1%3B-4.0%22%20dur%3D%220.76s%22%20repeatCount%3D%22indefinite%22%2F%3E%3Canimate%20attributeName%3D%22height%22%20values%3D%228%3B2%3B8%22%20dur%3D%220.76s%22%20repeatCount%3D%22indefinite%22%2F%3E%3C%2Frect%3E%3Crect%20x%3D%2210%22%20y%3D%22-6.5%22%20width%3D%222%22%20height%3D%2213%22%20rx%3D%221%22%3E%3Canimate%20attributeName%3D%22y%22%20values%3D%22-6.5%3B-1%3B-6.5%22%20dur%3D%220.8300000000000001s%22%20repeatCount%3D%22indefinite%22%2F%3E%3Canimate%20attributeName%3D%22height%22%20values%3D%2213%3B2%3B13%22%20dur%3D%220.8300000000000001s%22%20repeatCount%3D%22indefinite%22%2F%3E%3C%2Frect%3E%3Crect%20x%3D%2213%22%20y%3D%22-3.5%22%20width%3D%222%22%20height%3D%227%22%20rx%3D%221%22%3E%3Canimate%20attributeName%3D%22y%22%20values%3D%22-3.5%3B-1%3B-3.5%22%20dur%3D%220.9s%22%20repeatCount%3D%22indefinite%22%2F%3E%3Canimate%20attributeName%3D%22height%22%20values%3D%227%3B2%3B7%22%20dur%3D%220.9s%22%20repeatCount%3D%22indefinite%22%2F%3E%3C%2Frect%3E%3C%2Fg%3E%3C%2Fsvg%3E");
@@ -7589,44 +7578,59 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
         makeButton('Forward','forward',() => browser.goForward()),
         makeButton('Reload','zen-icons/reload',() => browser.reload()));
       content.append(...nav);
-      const caption = node('button','ztt-glance-caption');
-      caption.type = 'button';
-      caption.setAttribute('aria-label','Open address bar');
-      const site = node('bdi'), title = node('span');
-      caption.append(site,title);
-      function inPreviewTab(action) {
-        const tab = gBrowser.getTabForBrowser(browser);
-        if (!tab) return;
-        if (gBrowser.selectedTab !== tab) gBrowser.selectedTab = tab;
-        requestAnimationFrame(() => {
-          if (gBrowser.selectedBrowser === browser) action();
-        });
-      }
-      caption.onclick = () => inPreviewTab(() => document.getElementById('Browser:OpenLocation')?.doCommand());
-      const copy = makeButton('Copy link','zen-icons/edit-copy', () => {
+      const field = node('div','ztt-glance-field');
+      const input = node('input');
+      input.type = 'text';
+      input.setAttribute('aria-label','Address or search');
+      input.spellcheck = false;
+      input.onfocus = () => { input.value = browser.currentURI?.spec || ''; input.select(); };
+      input.onblur = () => update();
+      input.onkeydown = event => {
+        if (event.isComposing) return;
+        if (event.key === 'Escape') {
+          event.stopPropagation(); event.preventDefault(); browser.focus(); return;
+        }
+        if (event.key !== 'Enter' || !input.value.trim()) return;
+        event.preventDefault(); event.stopPropagation();
+        try {
+          const fixup = Services.uriFixup.getFixupURIInfo(input.value.trim(),
+            Ci.nsIURIFixup.FIXUP_FLAG_ALLOW_KEYWORD_LOOKUP |
+            (PrivateBrowsingUtils.isWindowPrivate(window) ? Ci.nsIURIFixup.FIXUP_FLAG_PRIVATE_CONTEXT : 0));
+          const uri = fixup.preferredURI;
+          if (!['https','http'].includes(uri?.scheme)) return;
+          browser.loadURI(uri,{triggeringPrincipal: Services.scriptSecurityManager.createNullPrincipal(browser.contentPrincipal.originAttributes),
+            postData:fixup.postData});
+          browser.focus();
+        } catch (error) { console.error('[Zen Tidy Tabs] Glance navigation',error); }
+      };
+      const copy = makeButton('Copy link','zen-icons/link', () => {
         const uri = browser.currentURI;
         if (uri) Cc['@mozilla.org/widget/clipboardhelper;1'].getService(Ci.nsIClipboardHelper).copyString(uri.spec);
       });
-      const settings = makeButton('Site settings and extensions','zen-icons/permissions', () =>
-        inPreviewTab(() => document.getElementById('zen-site-data-icon-button')?.click()));
-      const detached = !!bar.closest('#zen-glance-detached');
-      caption.disabled = detached;
-      settings.hidden = detached;
-      content.append(caption,copy,settings);
+      const settings = makeButton('Site settings and extensions','zen-icons/permissions', event => {
+        const tab = gBrowser.getTabForBrowser(browser);
+        if (!tab) return;
+        if (gBrowser.selectedTab !== tab) gBrowser.selectedTab = tab;
+        window.gUnifiedExtensions.togglePanel(event,null,document.getElementById('zen-unified-site-data-panel'),
+          'unified-extensions-view',settings);
+      });
+      settings.hidden = !!bar.closest('#zen-glance-detached');
+      field.append(input,copy,settings);
+      content.append(field);
       bar.prepend(content);
       function update() {
         const uri = browser.currentURI;
-        let domain = '';
-        try { domain = uri?.displayHost; } catch {}
-        const name = browser.contentTitle || '';
-        const address = domain || uri?.scheme || '';
-        const suffix = name && name !== address ? ' / ' + name : '';
-        if (site.textContent !== address) site.textContent = address;
-        if (title.textContent !== suffix) title.textContent = suffix;
+        if (document.activeElement !== input) {
+          let address = uri?.spec || '';
+          try { address = uri.displayHost || address; } catch {}
+          const name = browser.contentTitle;
+          const display = name && name !== address ? address + ' / ' + name : address;
+          if (input.value !== display) input.value = display;
+        }
         nav[0].disabled = !browser.canGoBack;
         nav[1].disabled = !browser.canGoForward;
       }
-      bars.set(bar,{update, nodes:[...nav,caption,copy,settings]});
+      bars.set(bar,{update, nodes:[...nav,field]});
       update();
       if (!refreshTimer) refreshTimer = setInterval(() => {
         for (const [element,entry] of bars) {
