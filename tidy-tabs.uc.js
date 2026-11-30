@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.59
+// @version        0.14.61
 // ==/UserScript==
 (() => {
   'use strict';
@@ -226,6 +226,11 @@
     for (const [label, action] of [
       ['Rename group', () => renameGroup(strip,name)],
       ['Create pinned folder', () => folder(strip, name)],
+      ['Unload group', () => {
+        if (busy || strip !== activeStrip()) return;
+        const tabs = members(strip,name).filter(tab => tab.linkedPanel && tab.linkedBrowser?.isRemoteBrowser);
+        if (tabs.length) return gBrowser.explicitUnloadTabs(tabs);
+      }],
       ['Ungroup', () => {
         if (busy || strip !== activeStrip()) return;
         const state = getState(strip);
@@ -5377,20 +5382,22 @@
   function installInsertionHook() {
     originalAddTab = gBrowser.addTab;
     patchedAddTab = function(uri, options = {}) {
-      if (!destroyed && !options.pinned && !options.essential && !options._forZenEmptyTab && !options.tabGroup && options.insertTab !== false &&
+      let appendStrip;
+      if (!destroyed && !options.pinned && !options.essential && !options._forZenEmptyTab &&
+          !options.tabGroup && options.insertTab !== false && !options.skipLoad &&
+          options.tabIndex == null && options.elementIndex == null &&
           (!options.zenWorkspaceId || options.zenWorkspaceId === gZenWorkspaces.activeWorkspace)) {
-        const strip = activeStrip(), s = strip && states.get(strip);
-        const first = strip && tabsIn(strip)[0];
-        if (first && s?.assignments.size && Number.isInteger(first.index)) {
-          options = {...options, tabIndex:first.index, elementIndex:undefined, relatedToCurrent:false, skipAnimation:true};
+        const strip = activeStrip();
+        const last = strip && states.get(strip)?.assignments.size && tabsIn(strip).at(-1);
+        if (last && Number.isInteger(last.index)) {
+          appendStrip = strip;
+          options = {...options, tabIndex:last.index + 1, relatedToCurrent:false};
         }
       }
       const tab = originalAddTab.call(this, uri, options);
-      // Native insertion targets a tab, while our heading precedes that tab.
-      // Put the heading back after the new tab synchronously, before painting.
-      if (!destroyed && tab) {
-        const strip = activeStrip(), s = strip && states.get(strip);
-        if (s?.assignments.size && eligible(tab,strip) && !s.assignments.has(tab)) render(strip);
+      if (appendStrip && tab && eligible(tab,appendStrip)) {
+        saveGroup(tab,null,true);
+        render(appendStrip);
       }
       return tab;
     };
@@ -5509,8 +5516,7 @@
     mountControl(strip, s);
     restoreGroups(strip,s);
     for (const tab of s.assignments.keys()) if (!eligible(tab, strip)) s.assignments.delete(tab);
-    // A group is a snapshot from the last Tidy click. New tabs stay above
-    // all headers, even when Zen inserts them next to the selected tab.
+    // Keep group members contiguous and preserve explicitly placed loose tabs.
     const counts = new Map();
     for (const name of s.assignments.values()) counts.set(name, (counts.get(name) || 0) + 1);
     for (const [tab, name] of s.assignments) if (counts.get(name) < 2 && !manualTabs.has(tab)) { s.assignments.delete(tab); saveGroup(tab,null); }
@@ -5633,9 +5639,43 @@
         outline-offset: -1px;
       }
       ${glanceCard} .browserStack[ztt-expanding] { margin-block: 0 !important; }
+      ${glanceCard}:has(> .zen-glance-sidebar-container) .browserStack:not([ztt-expanding]) {
+        margin-top: calc(max(10px, 1.2vh) + 38px) !important;
+        border-start-start-radius: 0 !important;
+        border-start-end-radius: 0 !important;
+      }
+      ${glanceCard} > .zen-glance-sidebar-container {
+        inset: max(10px, 1.2vh) 0 auto !important;
+        height: 38px; box-sizing: border-box; max-width: none;
+        flex-direction: row; align-items: center; gap: 2px; padding: 0 8px;
+        color: var(--toolbar-color); background: var(--toolbar-bgcolor, Canvas);
+        border-radius: 10px 10px 0 0; border-bottom: 1px solid color-mix(in srgb,currentColor 15%,transparent);
+        transform: none !important;
+      }
+      ${glanceCard} .zen-glance-sidebar-container :is(toolbarbutton,.ztt-glance-nav) {
+        appearance: none; color: inherit !important; background: transparent;
+        box-shadow: none; border: 0; border-radius: 5px; min-width: 26px;
+        width: 26px; height: 26px; padding: 5px;
+      }
+      ${glanceCard} .zen-glance-sidebar-container :is(toolbarbutton,.ztt-glance-nav):hover {
+        background-color: color-mix(in srgb,currentColor 10%,transparent);
+      }
+      ${glanceCard} .zen-glance-sidebar-close { order: 1; }
+      ${glanceCard} .zen-glance-sidebar-close[waitconfirmation] { width: auto; }
+      .ztt-glance-nav { display: grid; place-items: center; }
+      .ztt-glance-nav img { width: 16px; height: 16px; -moz-context-properties: fill; fill: currentColor; }
+      .ztt-glance-nav:disabled { opacity: .35; }
+      .ztt-glance-caption { flex: 1; min-width: 0; margin-inline: 6px; font: menu; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .ztt-glance-caption span { opacity: .65; }
       @media (prefers-reduced-motion: no-preference) {
         ${glanceCard} .zen-glance-sidebar-container toolbarbutton {
           animation: ztt-peek-glance-button 320ms cubic-bezier(.2,.95,.35,1.15) backwards;
+        }
+        ${glanceCard} .zen-glance-sidebar-container toolbarbutton {
+          transition: background-color 100ms ease, scale 130ms ease-out;
+        }
+        ${glanceCard} .zen-glance-sidebar-container toolbarbutton:not([disabled]):hover {
+          scale: 1.07;
         }
         ${glanceCard} toolbarbutton:nth-child(2) { animation-delay: 50ms; }
         ${glanceCard} toolbarbutton:nth-child(3) { animation-delay: 100ms; }
@@ -7513,6 +7553,80 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     },{once:true});
   }
 
+  function installGlanceToolbar() {
+    const root = document.getElementById('zen-main-app-wrapper');
+    if (!root) return;
+    const bars = new Map();
+    let refreshTimer;
+    function attach(bar) {
+      if (bars.has(bar)) return;
+      const browser = bar.parentElement?.querySelector('browser');
+      if (!browser) return;
+      const content = document.createDocumentFragment();
+      const nav = [];
+      for (const [label, icon, action] of [
+        ['Back', 'back', () => browser.goBack()],
+        ['Forward', 'forward', () => browser.goForward()],
+        ['Reload', 'zen-icons/reload', () => browser.reload()]
+      ]) {
+        const button = node('button','ztt-glance-nav');
+        button.title = label;
+        button.setAttribute('aria-label',label);
+        const img = node('img');
+        img.src = 'chrome://browser/skin/' + icon + '.svg';
+        img.alt = '';
+        button.append(img);
+        button.onclick = action;
+        nav.push(button);
+        content.append(button);
+      }
+      const caption = node('div','ztt-glance-caption');
+      const site = node('bdi'), title = node('span');
+      caption.append(site,title);
+      content.append(caption);
+      bar.prepend(content);
+      function update() {
+        const uri = browser.currentURI;
+        let domain = '';
+        try { domain = uri?.displayHost; } catch {}
+        const name = browser.contentTitle || '';
+        const address = domain || uri?.scheme || '';
+        const suffix = name && name !== address ? ' / ' + name : '';
+        if (site.textContent !== address) site.textContent = address;
+        if (title.textContent !== suffix) title.textContent = suffix;
+        nav[0].disabled = !browser.canGoBack;
+        nav[1].disabled = !browser.canGoForward;
+      }
+      bars.set(bar,{update, nodes:[...nav,caption]});
+      update();
+      if (!refreshTimer) refreshTimer = setInterval(() => {
+        for (const [element,entry] of bars) {
+          if (element.isConnected) entry.update();
+          else bars.delete(element);
+        }
+        if (!bars.size) { clearInterval(refreshTimer); refreshTimer = 0; }
+      },350);
+    }
+    const selector = '.zen-glance-sidebar-container';
+    function scan(element) {
+      if (element.nodeType !== 1) return;
+      if (element.matches(selector)) attach(element);
+      else element.querySelectorAll(selector).forEach(attach);
+    }
+    const observer = new MutationObserver(records => {
+      for (const record of records) for (const added of record.addedNodes) scan(added);
+    });
+    // Ordinary previews live in tabpanels. Detached previews attach directly to root.
+    observer.observe(gBrowser.tabpanels,{childList:true,subtree:true});
+    observer.observe(root,{childList:true});
+    scan(root);
+    abort.signal.addEventListener('abort', () => {
+      observer.disconnect(); clearInterval(refreshTimer);
+      for (const {nodes} of bars.values()) nodes.forEach(el => el.remove());
+      bars.clear();
+    },{once:true});
+  }
+
   function installGlanceMotion() {
     const ui = window.gZenUIManager;
     if (!ui?.elementAnimate) return;
@@ -7629,6 +7743,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
         if (folderPreview.openPopup === openBesideFolder) delete folderPreview.openPopup;
       }, {once:true});
     }
+    installGlanceToolbar();
     installGlanceMotion();
     installPlaybackIndicators();
     installPinnedBehavior();
