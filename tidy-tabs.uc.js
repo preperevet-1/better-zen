@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.70
+// @version        0.14.71
 // ==/UserScript==
 (() => {
   'use strict';
@@ -306,8 +306,14 @@
     if (!state) return;
     for (const row of tabs) {
       if (!eligible(row, strip)) continue;
-      if (targetTopic) state.assignments.set(row, targetTopic);
+      if (targetTopic) {
+        manualTabs.add(row);
+        state.assignments.set(row, targetTopic);
+      }
       else state.assignments.delete(row);
+      freshTabs.delete(row);
+      row.toggleAttribute('ztt-group-member',!!targetTopic);
+      row.toggleAttribute('ztt-collapsed-member',!!targetTopic && state.collapsed.has(targetTopic) && !row.selected);
       saveGroup(row, targetTopic || null, !targetTopic);
     }
     for (const tab of tabs) {
@@ -1455,8 +1461,7 @@
 
       const measureHeadings = () => (states.get(activeStrip())?.headers || []).map(node => {
         const box = node.getBoundingClientRect();
-        const last = members(activeStrip(), node.dataset.zttGroup).at(-1);
-        return {node, mid:box.top + box.height / 2, bottom:last?.getBoundingClientRect().bottom ?? box.bottom};
+        return {node, mid:box.top + box.height / 2};
       });
 
       const measureRows = (keepOpen = null) => {
@@ -1806,8 +1811,24 @@
         // top of the list, below the first folder or back where it came from)
         // (and several selected tabs: Firefox placed them by its measure of the list, which the
         // drag had shifted, and two dragged a few rows down went to the end of it)
-        const topic = below && !folder && !drag.folder && !drag.split
-          ? drag.headings.findLast(({mid, bottom}) => visualMid >= mid && visualMid <= bottom + 4)?.node.dataset.zttGroup : null;
+        // Read the painted positions: the header and visible rows have already
+        // shifted to make the drop slot. Hidden members have no usable bounds.
+        let topic = null;
+        if (below && !folder && !drag.folder && !drag.split) {
+          const strip = activeStrip();
+          for (const {node} of drag.headings) {
+            const head = node.getBoundingClientRect();
+            if (!head.height || visualMid < head.top) continue;
+            const name = node.dataset.zttGroup;
+            let end = head.bottom;
+            for (const member of members(strip,name)) {
+              if (member === drag.tab || member.multiselected && drag.tab.multiselected) continue;
+              const box = member.getBoundingClientRect();
+              if (box.height) end = Math.max(end,box.bottom);
+            }
+            if (visualMid <= end) { topic = name; break; }
+          }
+        }
         const hand = !!(topic || states.get(activeStrip())?.assignments.has(drag.tab) || drag.folder || drag.split || folder || pf || (nf && isFolderStart(next, nf)) || crosses || drag.companions);
         // a tap going into or out of a folder (Zen's own are muted during a drag), not for
         // the one it's in as it starts
@@ -5405,9 +5426,48 @@
     });
   }
   const freshTabs = new Set();
+  const groupSitePref = 'zen-tidy-tabs.group-linked-site-tabs';
+  function linkedSite(spec) {
+    const uri = URL.parse(spec || '');
+    if (!uri || !['https:','http:'].includes(uri.protocol)) return '';
+    try { return Services.eTLD.getBaseDomainFromHost(uri.hostname); }
+    catch { return uri.hostname; }
+  }
   function installInsertionHook() {
+    const pendingLinks = new WeakMap();
+    function groupLink(tab, spec) {
+      const pending = pendingLinks.get(tab);
+      if (!pending || !linkedSite(spec)) return;
+      pendingLinks.delete(tab);
+      const {opener, site, strip} = pending;
+      if (!Services.prefs.getBoolPref(groupSitePref,false) || !eligible(tab,strip) || !eligible(opener,strip) ||
+          linkedSite(spec) !== site || linkedSite(opener.linkedBrowser.currentURI?.spec) !== site) return;
+      const state = getState(strip);
+      restoreGroups(strip,state);
+      if (state.assignments.has(tab)) return;
+      const existing = state.assignments.get(opener);
+      if (existing && existing !== site && !existing.startsWith(site + ' ')) return;
+      const name = existing || uniqueName(strip,site);
+      freshTabs.delete(tab);
+      assignManual(strip,[opener,tab],name);
+    }
+    const navigation = {
+      onLocationChange(browser,progress,_request,uri) {
+        if (progress?.isTopLevel) groupLink(gBrowser.getTabForBrowser(browser),uri?.spec);
+      }
+    };
+    gBrowser.addTabsProgressListener(navigation);
+    abort.signal.addEventListener('abort',() => gBrowser.removeTabsProgressListener(navigation),{once:true});
     gBrowser.tabContainer.addEventListener('TabOpen', event => {
       const tab = event.target;
+      const opener = tab.openerTab, strip = activeStrip();
+      if (strip && eligible(opener,strip) && Services.prefs.getBoolPref(groupSitePref,false) && !tab.hasAttribute('pending')) {
+        const site = linkedSite(opener.linkedBrowser.currentURI?.spec);
+        if (site) {
+          pendingLinks.set(tab,{opener,site,strip});
+          queueMicrotask(() => groupLink(tab,tab.linkedBrowser?.currentURI?.spec));
+        }
+      }
       if (!tab.hasAttribute('pending') && !tab.hasAttribute('zen-empty-tab')) freshTabs.add(tab);
       schedule();
     }, {signal:abort.signal});
@@ -7655,6 +7715,8 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
   }
   function installModSettings() {
     const settings = [
+      {pref:groupSitePref, defaultValue:false,
+        uk:'Групувати вкладки, відкриті з посилань того самого сайту', en:'Group tabs opened from links on the same site'},
       {pref:'zen-tidy-tabs.show-mini-player', defaultValue:true, hiddenAttr:'ztt-hide-player',
         uk:'Показувати мініплеєр', en:'Show mini player'},
       {pref:'zen-tidy-tabs.show-navigation-buttons', defaultValue:false, hiddenAttr:'ztt-hide-navigation',
@@ -7662,7 +7724,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     ];
     const refresh = () => {
       for (const {pref, defaultValue, hiddenAttr} of settings)
-        document.documentElement.toggleAttribute(hiddenAttr, !Services.prefs.getBoolPref(pref,defaultValue));
+        if (hiddenAttr) document.documentElement.toggleAttribute(hiddenAttr, !Services.prefs.getBoolPref(pref,defaultValue));
     };
     for (const {pref} of settings) Services.prefs.addObserver(pref,refresh);
     refresh();
@@ -7728,7 +7790,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       Services.obs.removeObserver(opened,'chrome-document-loaded');
       for (const {pref, hiddenAttr} of settings) {
         Services.prefs.removeObserver(pref,refresh);
-        document.documentElement.removeAttribute(hiddenAttr);
+        if (hiddenAttr) document.documentElement.removeAttribute(hiddenAttr);
       }
     },{once:true});
   }
