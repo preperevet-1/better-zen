@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.65
+// @version        0.14.66
 // ==/UserScript==
 (() => {
   'use strict';
@@ -115,7 +115,7 @@
     if (!name) manualTabs.delete(tab);
     if (name || keepPosition) {
       const workspace = tab.getAttribute('zen-workspace-id') || gZenWorkspaces.activeWorkspace;
-      SessionStore.setCustomTabValue(tab, sessionKey, JSON.stringify({workspace,name,manual:manualTabs.has(tab),keepPosition}));
+      SessionStore.setCustomTabValue(tab, sessionKey, JSON.stringify({workspace,name,manual:manualTabs.has(tab),keepPosition,collapsed:!!name && !!states.get(tab.parentElement)?.collapsed.has(name)}));
     } else {
       manualTabs.delete(tab);
       SessionStore.deleteCustomTabValue(tab, sessionKey);
@@ -127,20 +127,21 @@
       const value = SessionStore.getCustomTabValue(tab, sessionKey);
       if (!value) continue;
       try {
-        const {name, workspace, manual, keepPosition} = JSON.parse(value);
+        const {name, workspace, manual, keepPosition, collapsed} = JSON.parse(value);
         if (keepPosition && workspace === gZenWorkspaces.activeWorkspace) placedLoose.add(tab);
         if (workspace === gZenWorkspaces.activeWorkspace && typeof name === 'string' && name.length && name.length <= 60) {
           if (manual) manualTabs.add(tab);
           const topic = manual ? name : /^(?:https?:|www\.)|^(?:[\w-]+\.)+[a-z]{2,}$/i.test(name) ? classify({url:tab.linkedBrowser?.currentURI?.spec,title:tab.label}) : name === 'Games' ? 'Gaming' : name;
           state.assignments.set(tab,topic);
           state.revealed.add(topic);
+          if (collapsed) state.collapsed.add(topic);
           if (topic !== name) saveGroup(tab,topic);
         }
       } catch {}
     }
   }
   function getState(strip) {
-    if (!states.has(strip)) states.set(strip, { assignments: new Map(), revealed: new Set(), headers: [], separator: null, tidyButton: null });
+    if (!states.has(strip)) states.set(strip, { assignments: new Map(), collapsed: new Set(), revealed: new Set(), headers: [], separator: null, tidyButton: null });
     return states.get(strip);
   }
   function members(strip, name) {
@@ -184,6 +185,7 @@
       if (commit && value && value !== old) {
         const name = uniqueName(strip,value,old);
         getState(strip).revealed.add(name);
+        if (getState(strip).collapsed.delete(old)) getState(strip).collapsed.add(name);
         assignManual(strip,members(strip,old),name);
       }
     };
@@ -262,9 +264,15 @@
     const tabs = members(strip, name);
     if (!tabs.length) return;
     if (typeof gZenFolders?.createFolder !== 'function') throw new Error('This Zen version does not support native folders.');
+    const collapsed = getState(strip).collapsed.has(name);
     const created = gZenFolders.createFolder(tabs, { label: name, insertBefore, workspaceId: gZenWorkspaces.activeWorkspace });
-    return Promise.resolve(created).then(() => {
-      for (const tab of tabs) saveGroup(tab, null);
+    return Promise.resolve(created).then(nativeFolder => {
+      const result = nativeFolder?.localName === 'zen-folder' ? nativeFolder : tabs[0]?.closest('zen-folder');
+      if (result && collapsed) result.collapsed = true;
+      for (const tab of tabs) {
+        tab.removeAttribute('ztt-collapsed-member');
+        saveGroup(tab, null);
+      }
       schedule();
     });
   }
@@ -2159,6 +2167,8 @@
         topicDrag = null;
         if (state.header.hasPointerCapture(state.pointer)) state.header.releasePointerCapture(state.pointer);
         if (!state.started) return;
+        state.header.dataset.zttDragged = 'true';
+        setTimeout(() => delete state.header.dataset.zttDragged,0);
         for (const tab of state.blocks[state.from].tabs) tab.removeAttribute("ztt-topic-folded");
         root.removeAttribute('ztt-moving-topic');
         clearMoved();
@@ -2182,7 +2192,7 @@
         const blocks = getState(strip).headers.map(node => {
           const tabs = members(strip, node.dataset.zttGroup);
           const top = node.getBoundingClientRect().top - parseFloat(getComputedStyle(node).marginTop);
-          const bottom = (tabs.at(-1) || node).getBoundingClientRect().bottom;
+          const bottom = Math.max(node.getBoundingClientRect().bottom, tabs.at(-1)?.getBoundingClientRect().bottom || 0);
           return {node, tabs, top, bottom};
         });
         const from = blocks.findIndex(block => block.node === header);
@@ -2212,7 +2222,7 @@
           for (const block of blocks) {
             const headerBox = block.node.getBoundingClientRect();
             block.top = headerBox.top - parseFloat(getComputedStyle(block.node).marginTop);
-            block.bottom = block === own ? headerBox.bottom : block.tabs.at(-1).getBoundingClientRect().bottom;
+            block.bottom = block === own ? headerBox.bottom : Math.max(headerBox.bottom, block.tabs.at(-1).getBoundingClientRect().bottom);
           }
         }
         event.preventDefault();
@@ -5500,7 +5510,7 @@
     const s = getState(strip);
     mountControl(strip, s);
     restoreGroups(strip,s);
-    for (const tab of s.assignments.keys()) if (!eligible(tab, strip)) s.assignments.delete(tab);
+    for (const tab of s.assignments.keys()) if (!eligible(tab, strip)) { s.assignments.delete(tab); tab.removeAttribute('ztt-collapsed-member'); }
     // Keep group members contiguous and preserve explicitly placed loose tabs.
     const counts = new Map();
     for (const name of s.assignments.values()) counts.set(name, (counts.get(name) || 0) + 1);
@@ -5534,12 +5544,15 @@
     }
     const ordered = loose.concat(...blocks.values());
     if (current.some((tab, i) => tab !== ordered[i])) moveInOrder(strip, ordered);
+    const names = new Set(s.assignments.values());
+    for (const name of s.collapsed) if (!names.has(name)) s.collapsed.delete(name);
     let lastName;
     const previous = [...s.headers];
     const kept = [];
     let revealIndex = 0;
     for (const tab of tabsIn(strip)) {
       const name = s.assignments.get(tab);
+      tab.toggleAttribute('ztt-collapsed-member',s.collapsed.has(name));
       if (name && name !== lastName && (manualTabs.has(tab) || members(strip, name).length >= 2)) {
         let header = previous.find(h => h.dataset.zttGroup === name && !kept.includes(h));
         if (!header) {
@@ -5555,6 +5568,22 @@
           header.addEventListener('dblclick',event => {
             if (!event.target.closest('button')) renameGroup(strip,name);
           });
+          function setExpanded(expand) {
+            if (busy || header.dataset.zttDragged || header.querySelector('input')) return;
+            if (expand) s.collapsed.delete(name);
+            else s.collapsed.add(name);
+            for (const member of members(strip,name)) saveGroup(member,name);
+            render(strip);
+          }
+          header.addEventListener('click',event => {
+            if (!event.target.closest('button,input')) setExpanded(s.collapsed.has(name));
+          });
+          header.addEventListener('keydown',event => {
+            if (event.target !== header || !['Enter',' ','ArrowLeft','ArrowRight'].includes(event.key)) return;
+            event.preventDefault();
+            setExpanded(event.key === 'ArrowRight' || (event.key !== 'ArrowLeft' && s.collapsed.has(name)));
+          });
+          header.setAttribute('role','button');
           header.tabIndex = 0;
           header.addEventListener('contextmenu', event => openGroupMenu(event,strip,name));
           if (animateNames && !s.revealed.has(name) && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -5573,6 +5602,7 @@
             });
           }
         }
+        header.setAttribute('aria-expanded',String(!s.collapsed.has(name)));
         header.setAttribute('aria-label', name);
         if (header.nextElementSibling !== tab) strip.insertBefore(header, tab);
         kept.push(header);
@@ -6757,6 +6787,10 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     #tabbrowser-tabs .tabbrowser-tab[ztt-topic-folded] { display:none!important; }
     #tabbrowser-tabs .ztt-header[zia-dragging] .ztt-group-close { opacity:.75!important; }
     :root .tabbrowser-tab .tabbrowser-tab[zen-glance-tab] { display:none!important; }
+    :root[zen-sidebar-expanded="true"] .zen-workspace-normal-tabs-section > tab[ztt-collapsed-member] { display:none!important; }
+    .ztt-header::before { content:''; width:5px; height:5px; flex:none; border:solid currentColor;
+      border-width:0 1.5px 1.5px 0; transform:rotate(45deg); opacity:.65; }
+    .ztt-header[aria-expanded="false"]::before { transform:rotate(-45deg); }
     .ztt-header { user-select:none; touch-action:none; }
     #tabbrowser-tabs .ztt-header[zia-shift] { transition:transform 100ms ease-out!important; }
     #tabbrowser-tabs .ztt-header[zia-dragging] { transition:none!important; }
@@ -7917,6 +7951,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
   function destroy() {
     destroyed = true; abort.abort(); observer?.disconnect(); clearTimeout(timer); clearTimeout(startupTimer);
     for (const s of states.values()) { removeHeaders(s); unmountControl(s); }
+    for (const tab of document.querySelectorAll('[ztt-collapsed-member]')) tab.removeAttribute('ztt-collapsed-member');
     states.clear(); style.remove(); groupMenu?.remove();
     freshTabs.clear();
     if (window.ZenTidyTabs?.destroy === destroy) delete window.ZenTidyTabs;
