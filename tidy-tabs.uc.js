@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.69
+// @version        0.14.70
 // ==/UserScript==
 (() => {
   'use strict';
@@ -6848,7 +6848,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     :root .tabbrowser-tab .tabbrowser-tab[zen-glance-tab] { display:none!important; }
     :root[zen-sidebar-expanded="true"] .zen-workspace-normal-tabs-section > tab[ztt-collapsed-member]:not([ztt-fold-animating]) { display:none!important; }
     tab[ztt-fold-animating] { min-height:0!important; overflow:hidden!important; flex-grow:0!important; }
-    .ztt-header::after { content:''; width:12px; height:12px; flex:none; opacity:.7;
+    .ztt-header::after { content:''; width:14px; height:14px; flex:none; opacity:.7;
       background:currentColor; mask:url('chrome://global/skin/icons/arrow-down-12.svg') center / contain no-repeat; }
     .ztt-header[aria-expanded="false"]::after { transform:rotate(-90deg); }
     @media(prefers-reduced-motion:no-preference) { .ztt-header::after { transition:transform 165ms ease; } }
@@ -7034,7 +7034,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     .ztt-label { flex:0 1 auto; min-width:0; font:inherit; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .ztt-group-close { order:1; margin-inline-start:auto; flex:none; appearance:none; padding:0; border:0; background:transparent; color:inherit;
       position:relative; width:var(--zen-size-24,24px); height:var(--zen-size-24,24px);
-      border-radius:var(--border-radius-medium); visibility:hidden; cursor:default; }
+      border-radius:var(--tab-border-radius); visibility:hidden; cursor:default; }
     .ztt-group-close::before,.ztt-group-close::after { content:''; position:absolute; top:50%; left:50%;
       width:15px; height:var(--zen-size-1-5,1.5px); border-radius:1px; background:currentColor;
       translate:-50% -50%; rotate:45deg; }
@@ -7487,6 +7487,50 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     silent.addEventListener('popupshowing',event=>event.preventDefault());
     document.documentElement.append(silent);
     let anchor, timer, previousTooltip;
+    // Fluent supplies tooltiptext directly on the folder's XUL image. On macOS
+    // that text can reach the native tooltip without a XUL popupshowing event.
+    const unloadMessage = 'zen-folders-unload-all-tooltip';
+    const unloadSelector = '[data-l10n-id="' + unloadMessage + '"]';
+    const folderRoot = document.documentElement;
+    function silenceFolderButton(button) {
+      if (!button.matches(unloadSelector)) return;
+      const label = button.getAttribute('tooltiptext');
+      if (label && !button.hasAttribute('aria-label')) {
+        button.setAttribute('aria-label',label);
+        button.setAttribute('ztt-unload-label','');
+      }
+      button.setAttribute('ztt-unload-silent','');
+      button.removeAttribute('data-l10n-id');
+      button.removeAttribute('tooltiptext');
+    }
+    function checkFolderButton(el) {
+      if (el.nodeType !== 1) return;
+      if (el.matches(unloadSelector)) silenceFolderButton(el);
+      else el.querySelectorAll(unloadSelector).forEach(silenceFolderButton);
+    }
+    const folderTips = new MutationObserver(records => {
+      for (const record of records) {
+        if (record.type === 'childList') record.addedNodes.forEach(checkFolderButton);
+        else if (record.target.matches(unloadSelector)) silenceFolderButton(record.target);
+        else if (record.target.hasAttribute('ztt-unload-silent') &&
+                 !record.target.hasAttribute('data-l10n-id') && record.target.hasAttribute('tooltiptext')) {
+          record.target.removeAttribute('tooltiptext');
+        }
+      }
+    });
+    folderTips.observe(folderRoot,{subtree:true,childList:true,attributes:true,attributeFilter:['tooltiptext','data-l10n-id']});
+    checkFolderButton(folderRoot);
+    abort.signal.addEventListener('abort',() => {
+      folderTips.disconnect();
+      for (const el of folderRoot.querySelectorAll('[ztt-unload-silent]')) {
+        el.removeAttribute('ztt-unload-silent');
+        if (el.hasAttribute('ztt-unload-label')) {
+          el.removeAttribute('aria-label');
+          el.removeAttribute('ztt-unload-label');
+        }
+        if (!el.hasAttribute('data-l10n-id')) el.setAttribute('data-l10n-id',unloadMessage);
+      }
+    },{once:true});
     const nativeLabels=[];
     function hide() { clearTimeout(timer);
       if(anchor?.getAttribute('tooltip')===silent.id) {
