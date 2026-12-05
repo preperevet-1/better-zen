@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.67
+// @version        0.14.68
 // ==/UserScript==
 (() => {
   'use strict';
@@ -2177,8 +2177,11 @@
         } else if (commit && state.strip === activeStrip() && state.from !== state.to) {
           const blocks = state.blocks.slice();
           blocks.splice(state.to, 0, blocks.splice(state.from, 1)[0]);
-          const loose = tabsIn(state.strip).filter(tab => !getState(state.strip).assignments.has(tab));
-          moveInOrder(state.strip, loose.concat(blocks.flatMap(block => block.tabs)));
+          const ordered = blocks.flatMap(block => block.tabs);
+          for (const tab of ordered) {
+            if (!getState(state.strip).assignments.has(tab)) saveGroup(tab,null,true);
+          }
+          moveInOrder(state.strip,ordered);
           render(state.strip);
         }
         if (!commit || !state.pin) revealRows(state.blocks[state.from].tabs);
@@ -2189,8 +2192,11 @@
         const strip = activeStrip();
         if (!header || header.parentElement !== strip || event.button || !event.isPrimary ||
             event.target.closest('button,input') || header.querySelector('input')) return;
-        const blocks = getState(strip).headers.map(node => {
-          const tabs = members(strip, node.dataset.zttGroup);
+        const state = getState(strip);
+        const blocks = [...strip.children].filter(row =>
+          state.headers.includes(row) || (eligible(row,strip) && !state.assignments.has(row))
+        ).map(node => {
+          const tabs = node.matches('.ztt-header') ? members(strip,node.dataset.zttGroup) : [node];
           const top = node.getBoundingClientRect().top - parseFloat(getComputedStyle(node).marginTop);
           const bottom = Math.max(node.getBoundingClientRect().bottom, tabs.at(-1)?.getBoundingClientRect().bottom || 0);
           return {node, tabs, top, bottom};
@@ -2243,15 +2249,13 @@
         }
         const sep = currentSeparator();
         if (sep) place(sep,state.pin ? gap : 0,false);
-        for (const tab of tabsIn(state.strip)) {
-          if (!getState(state.strip).assignments.has(tab)) place(tab,state.pin ? gap : 0,false);
-        }
+
         const height = blocks[from + 1] ? blocks[from + 1].top - own.top : own.bottom - own.top;
         for (const [index, block] of blocks.entries()) {
           const shift = index === from ? dy : index >= to && index < from ? height :
             index <= to && index > from ? -height : 0;
           if (index === from) place(block.node,shift,true);
-          else for (const row of [block.node, ...block.tabs]) place(row,shift,false);
+          else for (const row of new Set([block.node, ...block.tabs])) place(row,shift,false);
         }
       }, true);
       listen(window, 'pointerup', event => {
@@ -5571,10 +5575,33 @@
           });
           function setExpanded(expand) {
             if (busy || header.dataset.zttDragged || header.querySelector('input')) return;
+            if (expand === !s.collapsed.has(name)) return;
+            const rows = members(strip,name);
+            const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+            const heights = rows.map(row => row.getBoundingClientRect().height);
+            for (const row of rows) {
+              row._zttFoldAnimation?.cancel();
+              row.toggleAttribute('ztt-fold-animating',motion);
+            }
             if (expand) s.collapsed.delete(name);
             else s.collapsed.add(name);
-            for (const member of members(strip,name)) saveGroup(member,name);
+            for (const member of rows) saveGroup(member,name);
             render(strip);
+            if (!motion) return;
+            const fullHeights = rows.map(row => row.getBoundingClientRect().height);
+            rows.forEach((row,i) => {
+              const animation = row.animate([
+                {height:heights[i]+'px', opacity:expand ? .15 : 1},
+                {height:(expand ? fullHeights[i] : 0)+'px', opacity:expand ? 1 : 0}
+              ],{duration:165,easing:'cubic-bezier(.2,.72,.25,1)'});
+              row._zttFoldAnimation = animation;
+              const finish = () => {
+                if (row._zttFoldAnimation !== animation) return;
+                delete row._zttFoldAnimation;
+                row.removeAttribute('ztt-fold-animating');
+              };
+              animation.onfinish = animation.oncancel = finish;
+            });
           }
           header.addEventListener('click',event => {
             if (!event.target.closest('button,input')) setExpanded(s.collapsed.has(name));
@@ -6787,10 +6814,12 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     }
     #tabbrowser-tabs .tabbrowser-tab[ztt-topic-folded] { display:none!important; }
     :root .tabbrowser-tab .tabbrowser-tab[zen-glance-tab] { display:none!important; }
-    :root[zen-sidebar-expanded="true"] .zen-workspace-normal-tabs-section > tab[ztt-collapsed-member] { display:none!important; }
-    .ztt-header::after { content:''; width:5px; height:5px; flex:none; border:solid currentColor;
-      border-width:0 1.5px 1.5px 0; transform:rotate(45deg); opacity:.65; }
-    .ztt-header[aria-expanded="false"]::after { transform:rotate(-45deg); }
+    :root[zen-sidebar-expanded="true"] .zen-workspace-normal-tabs-section > tab[ztt-collapsed-member]:not([ztt-fold-animating]) { display:none!important; }
+    tab[ztt-fold-animating] { min-height:0!important; overflow:hidden!important; flex-grow:0!important; }
+    .ztt-header::after { content:''; width:12px; height:12px; flex:none; opacity:.7;
+      background:currentColor; mask:url('chrome://global/skin/icons/arrow-down-12.svg') center / contain no-repeat; }
+    .ztt-header[aria-expanded="false"]::after { transform:rotate(-90deg); }
+    @media(prefers-reduced-motion:no-preference) { .ztt-header::after { transition:transform 165ms ease; } }
     .ztt-header { user-select:none; touch-action:none; }
     #tabbrowser-tabs .ztt-header[zia-shift] { transition:transform 100ms ease-out!important; }
     #tabbrowser-tabs .ztt-header[zia-dragging] { transition:none!important; }
@@ -6946,9 +6975,9 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     }
 
     .ztt-header { display:flex; align-items:center; gap:5px; flex:none;
-      box-sizing:border-box; min-width:0; margin:0;
+      position:relative; isolation:isolate; box-sizing:border-box; min-width:0; margin:0;
       height:calc(var(--tab-min-height) + 2 * var(--tab-margin-block));
-      padding-inline:var(--tab-group-label-padding) calc(2 * var(--tab-group-label-padding));
+      padding-inline:calc(var(--tab-group-label-padding,4px) + 9px) calc(2 * var(--tab-group-label-padding,4px));
       color:var(--toolbar-color); font:inherit; font-weight:var(--font-weight-semibold);
       -moz-window-dragging:no-drag; }
     :root[zen-sidebar-expanded="true"] .zen-workspace-normal-tabs-section > tab[ztt-group-member] {
@@ -6967,8 +6996,11 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       #urlbar #urlbar-input, #urlbar #urlbar-input::placeholder { transition:color 110ms ease-out!important; }
     }
     .ztt-name-input ~ .ztt-label { display:none; }
-    .ztt-label { flex:1; min-width:0; font:inherit; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .ztt-group-close { flex:none; appearance:none; padding:0; border:0; background:transparent; color:inherit;
+    .ztt-header::before { content:''; position:absolute; inset:var(--zen-space-2,2px); z-index:-1;
+      border-radius:var(--border-radius-medium); pointer-events:none; }
+    .ztt-header:hover::before { background:var(--tab-background-color-hover); }
+    .ztt-label { flex:0 1 auto; min-width:0; font:inherit; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .ztt-group-close { order:1; margin-inline-start:auto; flex:none; appearance:none; padding:0; border:0; background:transparent; color:inherit;
       width:22px; height:22px; display:grid; place-items:center; visibility:hidden; cursor:default; }
     .ztt-group-close::before { content:''; width:12px; height:12px; background:currentColor;
       mask:url('resource://content-accessible/close-12.svg') center / contain no-repeat; }
