@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.68
+// @version        0.14.69
 // ==/UserScript==
 (() => {
   'use strict';
@@ -236,8 +236,10 @@
       ['Ungroup', () => {
         if (busy || strip !== activeStrip()) return;
         const state = getState(strip);
+        state.collapsed.delete(name);
         for (const tab of members(strip,name)) {
-          saveGroup(tab,null);
+          resetFolderRow(tab);
+          saveGroup(tab,null,true);
           state.assignments.delete(tab);
         }
         render(strip);
@@ -251,6 +253,14 @@
     }
     document.getElementById('mainPopupSet').append(groupMenu);
     groupMenu.openPopupAtScreen(event.screenX,event.screenY,true);
+  }
+  function resetFolderRow(tab) {
+    tab._zttFoldAnimation?.cancel();
+    delete tab._zttFoldAnimation;
+    for (const attr of ['ztt-fold-animating','ztt-collapsed-member','ztt-group-member','folder-active']) tab.removeAttribute(attr);
+    // Twilight leaves the final collapsed height and opacity on individual tabs.
+    gZenFolders.styleCleanup([tab]);
+    tab.style.removeProperty('--zen-folder-indent');
   }
   function clear(strip, name) {
     if (busy || strip !== activeStrip()) return;
@@ -4708,6 +4718,7 @@
                   for (const placeholder of [...folder.tabs].filter(t => t.hasAttribute("zen-empty-tab"))) {
                     gBrowser.removeTab(placeholder, {animate:false});
                   }
+                  for (const tab of tabs) resetFolderRow(tab);
                   assignManual(strip,tabs,name);
                   revealRows(tabs);
                 } catch (error) { report(error); }
@@ -5557,7 +5568,7 @@
     for (const tab of tabsIn(strip)) {
       const name = s.assignments.get(tab);
       tab.toggleAttribute('ztt-group-member',!!name);
-      tab.toggleAttribute('ztt-collapsed-member',s.collapsed.has(name));
+      tab.toggleAttribute('ztt-collapsed-member',s.collapsed.has(name) && !tab.selected);
       if (name && name !== lastName && (manualTabs.has(tab) || members(strip, name).length >= 2)) {
         let header = previous.find(h => h.dataset.zttGroup === name && !kept.includes(h));
         if (!header) {
@@ -5566,8 +5577,8 @@
           const label = node('span', 'ztt-label', name);
           const close = node('button','ztt-group-close');
           close.type = 'button';
-          close.title = 'Close group: ' + name;
-          close.setAttribute('aria-label',close.title);
+          close.setAttribute('aria-label','Close group: ' + name);
+          close.setAttribute('tooltip','ztt-silent-tooltip');
           close.addEventListener('click',event => { event.stopPropagation(); clear(strip,name); });
           header.append(label,close);
           header.addEventListener('dblclick',event => {
@@ -5576,7 +5587,8 @@
           function setExpanded(expand) {
             if (busy || header.dataset.zttDragged || header.querySelector('input')) return;
             if (expand === !s.collapsed.has(name)) return;
-            const rows = members(strip,name);
+            const allRows = members(strip,name);
+            const rows = allRows.filter(row => !row.selected);
             const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
             const heights = rows.map(row => row.getBoundingClientRect().height);
             for (const row of rows) {
@@ -5585,15 +5597,35 @@
             }
             if (expand) s.collapsed.delete(name);
             else s.collapsed.add(name);
-            for (const member of rows) saveGroup(member,name);
+            for (const member of allRows) saveGroup(member,name);
             render(strip);
             if (!motion) return;
             const fullHeights = rows.map(row => row.getBoundingClientRect().height);
+            // With no active member Zen slides the stack behind its heading.
+            const slide = rows.length === allRows.length && rows.length > 0 && heights.every((h,i) => expand ? h === 0 : h === fullHeights[i]);
+            const sizes = expand ? fullHeights : heights;
+            const total = sizes.reduce((sum,h) => sum+h,0);
+            let preceding = 0;
             rows.forEach((row,i) => {
-              const animation = row.animate([
+              let frames = [
                 {height:heights[i]+'px', opacity:expand ? .15 : 1},
                 {height:(expand ? fullHeights[i] : 0)+'px', opacity:expand ? 1 : 0}
-              ],{duration:165,easing:'cubic-bezier(.2,.72,.25,1)'});
+              ];
+              if (slide && total > 0) {
+                const top = preceding;
+                const h = sizes[i];
+                const offsets = [...new Set([0,top/total,(top+h)/total,1])];
+                frames = offsets.map(fraction => {
+                  const shift = total * fraction;
+                  const frame = {offset:expand ? 1-fraction : fraction,
+                    clipPath:`inset(${Math.max(0,Math.min(h,shift-top))}px 0 0)`};
+                  if (!i) frame.marginTop = -shift + 'px';
+                  return frame;
+                });
+                if (expand) frames.reverse();
+                preceding += h;
+              }
+              const animation = row.animate(frames,{duration:180,easing:'ease-in-out'});
               row._zttFoldAnimation = animation;
               const finish = () => {
                 if (row._zttFoldAnimation !== animation) return;
@@ -6995,16 +7027,20 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     @media(prefers-reduced-motion:no-preference) {
       #urlbar #urlbar-input, #urlbar #urlbar-input::placeholder { transition:color 110ms ease-out!important; }
     }
-    .ztt-name-input ~ .ztt-label { display:none; }
+    .ztt-header:has(> .ztt-name-input)::after, .ztt-name-input ~ .ztt-label { display:none; }
     .ztt-header::before { content:''; position:absolute; inset:var(--zen-space-2,2px); z-index:-1;
       border-radius:var(--border-radius-medium); pointer-events:none; }
     .ztt-header:hover::before { background:var(--tab-background-color-hover); }
     .ztt-label { flex:0 1 auto; min-width:0; font:inherit; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .ztt-group-close { order:1; margin-inline-start:auto; flex:none; appearance:none; padding:0; border:0; background:transparent; color:inherit;
-      width:22px; height:22px; display:grid; place-items:center; visibility:hidden; cursor:default; }
-    .ztt-group-close::before { content:''; width:12px; height:12px; background:currentColor;
-      mask:url('resource://content-accessible/close-12.svg') center / contain no-repeat; }
-    .ztt-header:hover .ztt-group-close { visibility:visible; opacity:.75; }
+      position:relative; width:var(--zen-size-24,24px); height:var(--zen-size-24,24px);
+      border-radius:var(--border-radius-medium); visibility:hidden; cursor:default; }
+    .ztt-group-close::before,.ztt-group-close::after { content:''; position:absolute; top:50%; left:50%;
+      width:15px; height:var(--zen-size-1-5,1.5px); border-radius:1px; background:currentColor;
+      translate:-50% -50%; rotate:45deg; }
+    .ztt-group-close::after { rotate:-45deg; }
+    .ztt-header:hover .ztt-group-close { visibility:visible; }
+    .ztt-group-close:hover { background:var(--tab-background-color-hover); }
     .ztt-header { cursor:default; justify-content:flex-start; }
     .ztt-header:focus-visible { outline:2px solid var(--zen-primary-color,#8c70c2); outline-offset:1px; border-radius:4px; }
     .ztt-native-separator > .ztt-tidy {
@@ -7484,6 +7520,9 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     function hover(e) {
       if (dragging) return;
       const path=e.composedPath();
+      if (path.some(el => el.matches?.('.ztt-group-close,zen-folder > .tab-group-label-container .tab-reset-button'))) {
+        hide(); return;
+      }
 
       for (const [selector,label,keyId] of rules) {
         const el=path.find(n=>n.matches?.(selector));
@@ -7547,6 +7586,9 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     // Some chrome controls populate an anonymous tooltip only as it opens.
     window.addEventListener('popupshowing',event=>{
       const popup=event.target;
+      if (popup.localName === 'tooltip' && (popup.triggerNode || document.tooltipNode)?.closest?.('.ztt-group-close,zen-folder > .tab-group-label-container .tab-reset-button')) {
+        event.preventDefault(); return;
+      }
       if(dragging || anchor || popup.localName!=='tooltip' || popup===silent || popup===panelTip) return;
       const target=popup.triggerNode || document.tooltipNode;
       if(!target || (!inPopup(target) && !target.closest?.('#navigator-toolbox,#browser')) || target.localName==='browser') return;
