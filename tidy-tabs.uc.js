@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.66
+// @version        0.14.67
 // ==/UserScript==
 (() => {
   'use strict';
@@ -270,7 +270,7 @@
       const result = nativeFolder?.localName === 'zen-folder' ? nativeFolder : tabs[0]?.closest('zen-folder');
       if (result && collapsed) result.collapsed = true;
       for (const tab of tabs) {
-        tab.removeAttribute('ztt-collapsed-member');
+        tab.removeAttribute('ztt-group-member'); tab.removeAttribute('ztt-collapsed-member');
         saveGroup(tab, null);
       }
       schedule();
@@ -5510,7 +5510,7 @@
     const s = getState(strip);
     mountControl(strip, s);
     restoreGroups(strip,s);
-    for (const tab of s.assignments.keys()) if (!eligible(tab, strip)) { s.assignments.delete(tab); tab.removeAttribute('ztt-collapsed-member'); }
+    for (const tab of s.assignments.keys()) if (!eligible(tab, strip)) { s.assignments.delete(tab); tab.removeAttribute('ztt-group-member'); tab.removeAttribute('ztt-collapsed-member'); }
     // Keep group members contiguous and preserve explicitly placed loose tabs.
     const counts = new Map();
     for (const name of s.assignments.values()) counts.set(name, (counts.get(name) || 0) + 1);
@@ -5552,6 +5552,7 @@
     let revealIndex = 0;
     for (const tab of tabsIn(strip)) {
       const name = s.assignments.get(tab);
+      tab.toggleAttribute('ztt-group-member',!!name);
       tab.toggleAttribute('ztt-collapsed-member',s.collapsed.has(name));
       if (name && name !== lastName && (manualTabs.has(tab) || members(strip, name).length >= 2)) {
         let header = previous.find(h => h.dataset.zttGroup === name && !kept.includes(h));
@@ -6785,12 +6786,11 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       display:none!important;
     }
     #tabbrowser-tabs .tabbrowser-tab[ztt-topic-folded] { display:none!important; }
-    #tabbrowser-tabs .ztt-header[zia-dragging] .ztt-group-close { opacity:.75!important; }
     :root .tabbrowser-tab .tabbrowser-tab[zen-glance-tab] { display:none!important; }
     :root[zen-sidebar-expanded="true"] .zen-workspace-normal-tabs-section > tab[ztt-collapsed-member] { display:none!important; }
-    .ztt-header::before { content:''; width:5px; height:5px; flex:none; border:solid currentColor;
+    .ztt-header::after { content:''; width:5px; height:5px; flex:none; border:solid currentColor;
       border-width:0 1.5px 1.5px 0; transform:rotate(45deg); opacity:.65; }
-    .ztt-header[aria-expanded="false"]::before { transform:rotate(-45deg); }
+    .ztt-header[aria-expanded="false"]::after { transform:rotate(-45deg); }
     .ztt-header { user-select:none; touch-action:none; }
     #tabbrowser-tabs .ztt-header[zia-shift] { transition:transform 100ms ease-out!important; }
     #tabbrowser-tabs .ztt-header[zia-dragging] { transition:none!important; }
@@ -6946,13 +6946,19 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     }
 
     .ztt-header { display:flex; align-items:center; gap:5px; flex:none;
-      box-sizing:border-box; min-width:0; margin:3px 5px 0; padding:0 5px;
-      color:inherit; font:inherit; -moz-window-dragging:no-drag; }
-    .ztt-header { height:22px; min-height:22px; margin-top:3px; }
-    .ztt-header > .ztt-name-input { appearance:none!important; min-width:0; flex:1; height:20px;
-      box-sizing:border-box; font:inherit; font-size:12px; font-weight:600; line-height:20px;
-      color:inherit; caret-color:currentColor; margin:0!important; padding:0!important;
-      border:0!important; outline:0!important; box-shadow:none!important; background:transparent!important; }
+      box-sizing:border-box; min-width:0; margin:0;
+      height:calc(var(--tab-min-height) + 2 * var(--tab-margin-block));
+      padding-inline:var(--tab-group-label-padding) calc(2 * var(--tab-group-label-padding));
+      color:var(--toolbar-color); font:inherit; font-weight:var(--font-weight-semibold);
+      -moz-window-dragging:no-drag; }
+    :root[zen-sidebar-expanded="true"] .zen-workspace-normal-tabs-section > tab[ztt-group-member] {
+      --zen-folder-indent:14px;
+      margin-inline-start:var(--zen-folder-indent)!important;
+    }
+    .ztt-header > .ztt-name-input { appearance:none!important; min-width:0; flex:1; height:100%;
+      box-sizing:border-box; font:inherit; color:inherit; caret-color:currentColor;
+      margin:0!important; padding:0!important; border:0!important;
+      outline:0!important; box-shadow:none!important; background:transparent!important; }
     :root[zen-sidebar-expanded="true"] zen-folder > .tab-group-label-container .tab-group-folder-icon {
       left:9px!important; }
     :root[zen-sidebar-expanded="true"] zen-folder > .tab-group-label-container > :is(label,#tab-label-input) {
@@ -6961,13 +6967,12 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       #urlbar #urlbar-input, #urlbar #urlbar-input::placeholder { transition:color 110ms ease-out!important; }
     }
     .ztt-name-input ~ .ztt-label { display:none; }
-    .ztt-label { line-height:20px; flex:0 1 auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; font-weight:600; opacity:.68; }
-    .ztt-group-close { margin-inline-start:auto; margin-inline-end:-8px; }
-    .ztt-group-close { flex:none; margin-block:0; appearance:none; padding:0; border:0; background:transparent; color:inherit;
-      width:22px; height:20px; display:grid; place-items:center; opacity:0; cursor:default; }
+    .ztt-label { flex:1; min-width:0; font:inherit; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .ztt-group-close { flex:none; appearance:none; padding:0; border:0; background:transparent; color:inherit;
+      width:22px; height:22px; display:grid; place-items:center; visibility:hidden; cursor:default; }
     .ztt-group-close::before { content:''; width:12px; height:12px; background:currentColor;
       mask:url('resource://content-accessible/close-12.svg') center / contain no-repeat; }
-    .ztt-header:hover .ztt-group-close,.ztt-header:focus-within .ztt-group-close { opacity:.75; }
+    .ztt-header:hover .ztt-group-close { visibility:visible; opacity:.75; }
     .ztt-header { cursor:default; justify-content:flex-start; }
     .ztt-header:focus-visible { outline:2px solid var(--zen-primary-color,#8c70c2); outline-offset:1px; border-radius:4px; }
     .ztt-native-separator > .ztt-tidy {
@@ -7024,7 +7029,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       80% { color:#cb8aad; }
       100% { color:inherit; opacity:1; transform:none; }
     }
-    @keyframes ztt-title-enter { from,to { opacity:.68; } }
+    @keyframes ztt-title-enter { from,to { opacity:1; } }
     .ztt-title-enter::after {
       content:''; position:absolute; left:0; top:50%; width:min(72px,60%); height:6px;
       border-radius:2px; background:currentColor; transform:translateY(-50%);
@@ -7951,7 +7956,10 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
   function destroy() {
     destroyed = true; abort.abort(); observer?.disconnect(); clearTimeout(timer); clearTimeout(startupTimer);
     for (const s of states.values()) { removeHeaders(s); unmountControl(s); }
-    for (const tab of document.querySelectorAll('[ztt-collapsed-member]')) tab.removeAttribute('ztt-collapsed-member');
+    for (const tab of document.querySelectorAll('[ztt-group-member],[ztt-collapsed-member]')) {
+      tab.removeAttribute('ztt-group-member');
+      tab.removeAttribute('ztt-collapsed-member');
+    }
     states.clear(); style.remove(); groupMenu?.remove();
     freshTabs.clear();
     if (window.ZenTidyTabs?.destroy === destroy) delete window.ZenTidyTabs;
