@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.72
+// @version        0.14.73
 // ==/UserScript==
 (() => {
   'use strict';
@@ -1829,7 +1829,7 @@
             if (visualMid <= end) { topic = name; break; }
           }
         }
-        const hand = !!(topic || states.get(activeStrip())?.assignments.has(drag.tab) || drag.folder || drag.split || folder || pf || (nf && isFolderStart(next, nf)) || crosses || drag.companions);
+        const hand = !!(below || topic || states.get(activeStrip())?.assignments.has(drag.tab) || drag.folder || drag.split || folder || pf || (nf && isFolderStart(next, nf)) || crosses || drag.companions);
         // a tap going into or out of a folder (Zen's own are muted during a drag), not for
         // the one it's in as it starts
         if (drag.target && folder !== drag.target.folder) {
@@ -2263,7 +2263,7 @@
           }
         }
         event.preventDefault();
-        const dy = Math.min(blocks.at(-1).bottom - own.bottom, pointerDelta);
+        const dy = pointerDelta;
         let to = from;
         for (const [index, block] of blocks.entries()) {
           const mid = (block.top + block.bottom) / 2;
@@ -5598,24 +5598,19 @@
       if (!eligible(tab,strip)) continue;
       freshTabs.delete(tab);
       if (s.assignments.has(tab)) continue;
-      const rows = [...strip.children].filter(el => el !== tab);
-      const boundary = rows.find(el => el.localName === 'tab-group' || (eligible(el,strip) && s.assignments.has(el)));
-      const before = boundary ? rows.slice(0,rows.indexOf(boundary)) : rows;
-      const last = before.filter(el => eligible(el,strip)).at(-1);
-      if (last) gBrowser.moveTabAfter(tab,last);
-      else if (boundary) gBrowser.moveTabBefore(tab,boundary);
-      saveGroup(tab,null,true);
+      const last = [...strip.children].filter(el => eligible(el,strip) || el.matches('tab-group,tab-split-view-wrapper')).at(-1);
+      if (last && last !== tab) gBrowser.moveTabAfter(tab,last);
     }
+    // Keep each topic together at its first member. Every loose tab is its own
+    // block, including restored tabs that have never been dragged.
     const current = tabsIn(strip);
-    const loose = current.filter(tab => !s.assignments.has(tab) && !placedLoose.has(tab));
     const blocks = new Map();
     for (const tab of current) {
-      const name = s.assignments.get(tab) || (placedLoose.has(tab) && tab);
-      if (!name) continue;
-      if (!blocks.has(name)) blocks.set(name, []);
-      blocks.get(name).push(tab);
+      const key = s.assignments.get(tab) || tab;
+      if (!blocks.has(key)) blocks.set(key, []);
+      blocks.get(key).push(tab);
     }
-    const ordered = loose.concat(...blocks.values());
+    const ordered = [...blocks.values()].flat();
     if (current.some((tab, i) => tab !== ordered[i])) moveInOrder(strip, ordered);
     const names = new Set(s.assignments.values());
     for (const name of s.collapsed) if (!names.has(name)) s.collapsed.delete(name);
@@ -7079,10 +7074,14 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       box-sizing:border-box; font:inherit; color:inherit; caret-color:currentColor;
       margin:0!important; padding:0!important; border:0!important;
       outline:0!important; box-shadow:none!important; background:transparent!important; }
+    #tabbrowser-tabs zen-folder:not([zia-drop-slot]),
+    #tabbrowser-tabs zen-folder:not([zia-drop-slot])::before,
+    #tabbrowser-tabs zen-folder:not([zia-drop-slot])::after,
+    #tabbrowser-tabs zen-folder > .tab-group-label-container::after,
     #tabbrowser-tabs zen-folder > .tab-group-label-container,
     #tabbrowser-tabs zen-folder > .tab-group-label-container::before,
     #tabbrowser-tabs zen-folder > .tab-group-label-container > .tab-group-label {
-      background:transparent!important; }
+      background:transparent!important; box-shadow:none!important; }
     :root[zen-sidebar-expanded="true"] zen-folder > .tab-group-label-container .tab-group-folder-icon {
       left:9px!important; }
     :root[zen-sidebar-expanded="true"] zen-folder > .tab-group-label-container > :is(label,#tab-label-input) {
