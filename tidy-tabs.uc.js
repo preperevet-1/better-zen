@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.71
+// @version        0.14.72
 // ==/UserScript==
 (() => {
   'use strict';
@@ -3673,7 +3673,6 @@
         }
       };
       listen(window, "dragstart", onStart, true);
-      listen(document.getElementById("tabbrowser-tabs"), "dragstart", onStart, true);
 
       const acceptSplitDrop = (event) => {
         event.preventDefault();
@@ -4649,7 +4648,6 @@
       listen(window, "dragend", endEssentialDrag, true);
 
       listen(window, "dragover", onOver, true);
-      listen(document.getElementById("tabbrowser-tabs"), "dragover", onOver, true);
       listen(window, "dragover", fixDrop);
       // Firefox moves the dragged tab too, after Zia, and stops it at the last tab: under the
       // list its move won, two of the tab showing. Zia's move is put back after Firefox's go.
@@ -5830,6 +5828,7 @@
         grid-template-rows:32px; height:32px; padding:0 4px 0 10px; border-radius:10px;
         background:transparent; position:relative;
       }
+      .ztt-glance-field:not(:hover):not(:focus-within) { color:color-mix(in srgb,var(--ztt-site-ink,var(--toolbar-color)) 65%,var(--ztt-site-color,Canvas)); }
       .ztt-glance-field:hover { background:color-mix(in srgb,currentColor 6%,transparent); }
       .ztt-glance-field input:focus-visible { outline:none !important; box-shadow:none !important; }
       ${glanceCard} > .zen-glance-sidebar-container:has(.ztt-glance-results:not([hidden])) { contain:none; }
@@ -5928,8 +5927,8 @@
     #tabContextMenu > [ztt-omit] { display:none!important; }
     #tabbrowser-tabs[expanded] .tabbrowser-tab[busy]:not([zen-essential]) :is(.tab-reset-button,.tab-reset-pin-button,.tab-close-button) { display:none!important; }
     .ztt-action-tip:popover-open { position:fixed; inset:auto; margin:0; }
-    #ztt-panel-tip { appearance:none!important; }
-    .ztt-action-tip:popover-open, #ztt-panel-tip { display:flex; align-items:center; gap:3px; pointer-events:none;
+    #ztt-panel-tip, #remoteBrowserTooltip { appearance:none!important; -moz-default-appearance:none!important; }
+    .ztt-action-tip:popover-open, #ztt-panel-tip, #remoteBrowserTooltip { display:flex; align-items:center; gap:3px; pointer-events:none;
       padding:5px 10px; border:none; border-radius:18px; color:CanvasText;
       background:color-mix(in srgb,Canvas 94%,var(--zen-primary-color,AccentColor)); box-shadow:0 2px 10px #0003;
       font:600 13px system-ui; }
@@ -7080,6 +7079,10 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       box-sizing:border-box; font:inherit; color:inherit; caret-color:currentColor;
       margin:0!important; padding:0!important; border:0!important;
       outline:0!important; box-shadow:none!important; background:transparent!important; }
+    #tabbrowser-tabs zen-folder > .tab-group-label-container,
+    #tabbrowser-tabs zen-folder > .tab-group-label-container::before,
+    #tabbrowser-tabs zen-folder > .tab-group-label-container > .tab-group-label {
+      background:transparent!important; }
     :root[zen-sidebar-expanded="true"] zen-folder > .tab-group-label-container .tab-group-folder-icon {
       left:9px!important; }
     :root[zen-sidebar-expanded="true"] zen-folder > .tab-group-label-container > :is(label,#tab-label-input) {
@@ -7366,6 +7369,26 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       this.resetPinChangedUrl(tab);
       tab.removeAttribute('had-zen-pinned-changed');
     };
+    const fixedTitleKey = 'ztt-fixed-pin-title';
+    function lockTitle(tab) {
+      if (!tab.pinned || tab.zenStaticLabel || !tab.label || tab.hasAttribute('zen-empty-tab')) return;
+      tab.zenStaticLabel = tab.label;
+      SessionStore.setCustomTabValue(tab, fixedTitleKey, tab.label);
+    }
+    for (const tab of gBrowser.tabs) lockTitle(tab);
+    const options = {signal:abort.signal};
+    for (const event of ['TabPinned', 'SSTabRestored']) {
+      gBrowser.tabContainer.addEventListener(event, e => lockTitle(e.target), options);
+    }
+    gBrowser.tabContainer.addEventListener('TabUnpinned', e => {
+      const tab = e.target;
+      const saved = SessionStore.getCustomTabValue(tab, fixedTitleKey);
+      if (saved && saved === tab.zenStaticLabel) {
+        delete tab.zenStaticLabel;
+        gBrowser.setTabTitle(tab);
+      }
+      SessionStore.deleteCustomTabValue(tab, fixedTitleKey);
+    }, options);
     manager.pinHasChangedUrl = suppressReset;
     for (const tab of gBrowser.tabs) if (tab.pinned) suppressReset.call(manager,tab);
     abort.signal.addEventListener('abort',()=>{
