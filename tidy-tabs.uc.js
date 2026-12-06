@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.73
+// @version        0.14.74
 // ==/UserScript==
 (() => {
   'use strict';
@@ -165,6 +165,10 @@
       manualTabs.add(tab);
       getState(strip).assignments.set(tab,name);
       saveGroup(tab,name);
+    }
+    const rows = members(strip,name);
+    for (let i = 1; i < rows.length; i++) {
+      if (rows[i - 1].nextElementSibling !== rows[i]) gBrowser.moveTabAfter(rows[i],rows[i - 1]);
     }
     render(strip);
   }
@@ -5431,7 +5435,23 @@
     try { return Services.eTLD.getBaseDomainFromHost(uri.hostname); }
     catch { return uri.hostname; }
   }
+  let sessionReady = false;
+  let windowRestoring = false;
   function installInsertionHook() {
+    const options = {signal:abort.signal};
+    window.addEventListener('SSWindowStateBusy', () => {
+      windowRestoring = true;
+      freshTabs.clear();
+    }, options);
+    window.addEventListener('SSWindowStateReady', () => {
+      windowRestoring = false;
+      schedule();
+    }, options);
+    SessionStore.promiseAllWindowsRestored.then(() => {
+      if (destroyed) return;
+      sessionReady = true;
+      schedule();
+    });
     const pendingLinks = new WeakMap();
     function groupLink(tab, spec) {
       const pending = pendingLinks.get(tab);
@@ -5458,6 +5478,7 @@
     abort.signal.addEventListener('abort',() => gBrowser.removeTabsProgressListener(navigation),{once:true});
     gBrowser.tabContainer.addEventListener('TabOpen', event => {
       const tab = event.target;
+      if (!sessionReady || windowRestoring || tab.hasAttribute('pending')) return;
       const opener = tab.openerTab, strip = activeStrip();
       if (strip && eligible(opener,strip) && Services.prefs.getBoolPref(groupSitePref,false) && !tab.hasAttribute('pending')) {
         const site = linkedSite(opener.linkedBrowser.currentURI?.spec);
@@ -5469,7 +5490,12 @@
       if (!tab.hasAttribute('pending') && !tab.hasAttribute('zen-empty-tab')) freshTabs.add(tab);
       schedule();
     }, {signal:abort.signal});
-    gBrowser.tabContainer.addEventListener('SSTabRestoring', event => freshTabs.delete(event.target), {signal:abort.signal});
+    for (const event of ['SSTabRestoring','SSTabRestored']) {
+      gBrowser.tabContainer.addEventListener(event, ({target}) => {
+        freshTabs.delete(target);
+        pendingLinks.delete(target);
+      }, options);
+    }
   }
   function animateTidy(s) {
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return Promise.resolve();
@@ -5580,6 +5606,7 @@
     return true;
   }
   function render(strip, animateNames = false) {
+    if (!sessionReady || windowRestoring) return;
     const s = getState(strip);
     mountControl(strip, s);
     restoreGroups(strip,s);
@@ -5601,17 +5628,6 @@
       const last = [...strip.children].filter(el => eligible(el,strip) || el.matches('tab-group,tab-split-view-wrapper')).at(-1);
       if (last && last !== tab) gBrowser.moveTabAfter(tab,last);
     }
-    // Keep each topic together at its first member. Every loose tab is its own
-    // block, including restored tabs that have never been dragged.
-    const current = tabsIn(strip);
-    const blocks = new Map();
-    for (const tab of current) {
-      const key = s.assignments.get(tab) || tab;
-      if (!blocks.has(key)) blocks.set(key, []);
-      blocks.get(key).push(tab);
-    }
-    const ordered = [...blocks.values()].flat();
-    if (current.some((tab, i) => tab !== ordered[i])) moveInOrder(strip, ordered);
     const names = new Set(s.assignments.values());
     for (const name of s.collapsed) if (!names.has(name)) s.collapsed.delete(name);
     let lastName;
