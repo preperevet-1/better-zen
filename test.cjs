@@ -85,3 +85,23 @@ for (const [alias,key,caption] of [
   assert.deepEqual(matchBangs('@'+alias.toUpperCase()+' запит'),full);
 }
 console.log('Shortcut and caption tests passed');
+
+const {findBangTab} = require('./tidy-tabs.uc.js');
+function fakePin(spec,essential=false) {
+  return { pinned:!essential, linkedBrowser:{currentURI:{spec}},
+    hasAttribute:key=>essential && key==='zen-essential', getAttribute:()=>null };
+}
+for (const service of matchBangs('@')) {
+  const url = bangURL(service,'test');
+  const pin = fakePin(new URL(url).origin+'/old');
+  const essential = fakePin(url,true);
+  assert.equal(findBangTab([pin],url),pin);
+  assert.equal(findBangTab([pin,essential],url),essential);
+  assert.equal(findBangTab([pin,essential],url,pin),pin);
+  assert.equal(findBangTab([{...pin,pinned:false},{...essential,closing:true}],url),null);
+  assert.equal(findBangTab([fakePin('https://'+new URL(url).hostname+'.example.org')],url),null);
+  pin._zenPinnedInitialState = {entry:{url}};
+  pin.linkedBrowser.currentURI.spec = 'about:blank';
+  assert.equal(findBangTab([pin],url),pin);
+}
+console.log('Pinned and Essential routing tests passed');

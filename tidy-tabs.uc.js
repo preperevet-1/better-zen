@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.81
+// @version        0.14.82
 // ==/UserScript==
 (() => {
   'use strict';
@@ -92,6 +92,29 @@
     return service[3] + encodeURIComponent(query.trim());
   }
 
+  function findBangTab(tabs,url,selected,workspace) {
+    const host = new URL(url).hostname.replace(/^www\./,'');
+    let best = null, score = -1;
+    for (const tab of tabs) {
+      const essential = tab.hasAttribute('zen-essential');
+      if ((!essential && !tab.pinned) || tab.closing || !tab.linkedBrowser ||
+          tab.hasAttribute('zia-essential-proxy') || tab.hasAttribute('zen-glance-tab')) continue;
+      const matches = [tab._zenPinnedInitialState?.entry?.url,tab.linkedBrowser.currentURI?.spec].some(spec => {
+        if (!spec) return false;
+        try {
+          const {hostname,protocol} = new URL(spec);
+          return ['http:','https:'].includes(protocol) &&
+            (hostname === host || hostname === 'www.'+host || (host === 'youtube.com' && hostname === 'm.youtube.com'));
+        } catch { return false; }
+      });
+      if (!matches) continue;
+      const space = tab.getAttribute('zen-workspace-id');
+      const rank = (tab === selected ? 4 : 0) + (!space || space === workspace ? 2 : 0) + Number(essential);
+      if (rank > score) { best = tab; score = rank; }
+    }
+    return best;
+  }
+
   function installBangs() {
     const bar = window.gURLBar;
     const input = bar?.inputField;
@@ -176,8 +199,18 @@
           const url = bangURL(active,input.value);
           reset();
           bar.view.close();
-          bar.value = url;
-          bar.handleCommand(event);
+          const target = findBangTab(gBrowser.tabs,url,gBrowser.selectedTab,window.gZenWorkspaces?.activeWorkspace);
+          if (target) {
+            bar.handleRevert();
+            gBrowser.selectedTab = target;
+            target.linkedBrowser.loadURI(Services.io.newURI(url), {
+              triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal()
+            });
+            target.linkedBrowser.focus();
+          } else {
+            bar.value = url;
+            bar.handleCommand(event);
+          }
         }
       } else if (!active || !['ArrowUp','ArrowDown','Tab'].includes(key)) return;
       event.preventDefault();
@@ -195,7 +228,7 @@
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { classify, groupTabs, eligible, RULES, matchBangs, bangURL }; return;
+    module.exports = { classify, groupTabs, eligible, RULES, matchBangs, bangURL, findBangTab }; return;
   }
   if (location.href !== 'chrome://browser/content/browser.xhtml') return;
   window.ZenTidyTabs?.destroy();
