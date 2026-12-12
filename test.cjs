@@ -63,20 +63,24 @@ for (const [url,title,topic] of [
 ]) assert.equal(classify({url,title}),topic);
 
 const { matchBangs, bangURL } = require('./tidy-tabs.uc.js');
-assert.deepEqual(matchBangs('@').map(([key]) => key), ['chatgpt','perplexity','claude','genius','pinterest','youtube']);
+assert.deepEqual(matchBangs('@').map(([key]) => key), ['chatgpt','perplexity','claude','genius','pinterest','youtube','spotify','linkedin','x','reddit']);
 assert.equal(matchBangs('@google').length, 0);
 assert.equal(matchBangs('mail@genius').length, 0);
 assert.equal(matchBangs('@GENIUS song')[0][0], 'genius');
 assert.equal(matchBangs('@p').length, 2);
 for (const service of matchBangs('@')) {
   const url = new URL(bangURL(service,'  пісня & C++ #1  '));
-  assert.equal(url.searchParams.get(service[0] === 'youtube' ? 'search_query' : 'q'), 'пісня & C++ #1');
+  const param = {youtube:'search_query',linkedin:'keywords'}[service[0]] || 'q';
+  const query = service[0] === 'spotify' ? decodeURIComponent(url.pathname.slice('/search/'.length)) : url.searchParams.get(param);
+  assert.equal(query, 'пісня & C++ #1');
 }
 console.log('Bang tests passed');
 for (const [alias,key,caption] of [
   ['gpt','chatgpt','Ask ChatGPT'], ['pplx','perplexity','Ask Perplexity'],
   ['cl','claude','Ask Claude'], ['gen','genius','Genius'],
-  ['pin','pinterest','Pinterest'], ['yt','youtube','YouTube']
+  ['pin','pinterest','Pinterest'], ['yt','youtube','YouTube'],
+  ['sp','spotify','Spotify'], ['li','linkedin','LinkedIn'],
+  ['x','x','X'], ['rd','reddit','Reddit']
 ]) {
   const full = matchBangs('@'+key+' query');
   assert.equal(full.length,1);

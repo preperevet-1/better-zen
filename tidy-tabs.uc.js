@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.83
+// @version        0.14.84
 // ==/UserScript==
 (() => {
   'use strict';
@@ -78,7 +78,11 @@
     ['claude','Claude','#a84727','https://claude.ai/new?q=','cl','Ask Claude'],
     ['genius','Genius','#ffff64','https://genius.com/search?q=','gen','Genius'],
     ['pinterest','Pinterest','#c80022','https://www.pinterest.com/search/pins/?q=','pin','Pinterest'],
-    ['youtube','YouTube','#d90000','https://www.youtube.com/results?search_query=','yt','YouTube']
+    ['youtube','YouTube','#d90000','https://www.youtube.com/results?search_query=','yt','YouTube'],
+    ['spotify','Spotify','#1ed760','https://open.spotify.com/search/','sp','Spotify'],
+    ['linkedin','LinkedIn','#0a66c2','https://www.linkedin.com/search/results/all/?keywords=','li','LinkedIn'],
+    ['x','X','#151515','https://x.com/search?q=','x','X'],
+    ['reddit','Reddit','#c63800','https://www.reddit.com/search/?q=','rd','Reddit']
   ];
   function matchBangs(value) {
     const match = /^@([a-z]*)(\s[\s\S]*)?$/i.exec(value);
@@ -104,7 +108,10 @@
         try {
           const {hostname,protocol} = new URL(spec);
           return ['http:','https:'].includes(protocol) &&
-            (hostname === host || hostname === 'www.'+host || (host === 'youtube.com' && hostname === 'm.youtube.com'));
+            (hostname === host || hostname === 'www.'+host ||
+             (host === 'youtube.com' && hostname === 'm.youtube.com') ||
+             (host === 'reddit.com' && hostname === 'old.reddit.com') ||
+             (host === 'x.com' && ['twitter.com','www.twitter.com'].includes(hostname)));
         } catch { return false; }
       });
       if (!matches) continue;
@@ -164,7 +171,7 @@
     function paint(el,[key,label,color]) {
       el.textContent = label;
       el.style.backgroundColor = color;
-      el.style.color = key === 'genius' ? '#111' : '#fff';
+      el.style.color = ['genius','spotify'].includes(key) ? '#111' : '#fff';
     }
     function reset() {
       active = null;
@@ -227,6 +234,7 @@
       } else if (!active && ['ArrowDown','ArrowUp'].includes(key)) {
         index = (index + (key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length;
         highlight();
+        menu.children[index]?.scrollIntoView({block:'nearest'});
       } else if (!active && ['Enter','Tab',' '].includes(key)) {
         select(choices[index]);
       } else if (active && key === 'Enter') {
@@ -7278,7 +7286,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     #urlbar .urlbarView-row :is(.urlbarView-favicon,.urlbarView-type-icon,.urlbarView-icon),
     #urlbar[ztt-bang] .urlbarView, #urlbar:not([ztt-bang="active"]) .urlbar-input-container .ztt-bang-tag,
     #urlbar .ztt-bang-menu:empty { display:none!important; }
-    #urlbar .ztt-bang-menu { position:relative; padding:6px 10px 10px; border-top:1px solid color-mix(in srgb,currentColor 10%,transparent); }
+    #urlbar .ztt-bang-menu { position:relative; max-height:50vh; overflow-y:auto; padding:6px 10px 10px; border-top:1px solid color-mix(in srgb,currentColor 10%,transparent); }
     #urlbar .ztt-bang-row { display:flex; align-items:center; gap:10px; padding:8px 12px; border-radius:10px; }
     #urlbar .ztt-bang-row:is(:hover,[aria-selected="true"]) { background:color-mix(in srgb,currentColor 8%,transparent); }
     #urlbar .ztt-bang-tag { display:inline-flex; align-self:center; flex:none; padding:3px 9px; border-radius:10px; font:600 14px/19px system-ui; }
