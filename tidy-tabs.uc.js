@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.80
+// @version        0.14.81
 // ==/UserScript==
 (() => {
   'use strict';
@@ -7212,6 +7212,10 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       list-style-image:url("chrome://browser/skin/zen-icons/search-glass.svg")!important;
       -moz-context-properties:fill; fill:currentColor; opacity:.65; }
     #urlbar:not([breakout-extend]) #urlbar-input { text-indent:2px!important; }
+    :root #urlbar[ztt-bang="active"] #identity-box > #identity-icon-box,
+    #urlbar[ztt-bang="active"] :is(#identity-box, #urlbar-searchmode-switcher, .urlbar-searchmode-switcher) {
+      display:none!important;
+    }
     #urlbar .urlbarView-row :is(.urlbarView-favicon,.urlbarView-type-icon,.urlbarView-icon),
     #urlbar[ztt-bang] .urlbarView, #urlbar:not([ztt-bang="active"]) .urlbar-input-container .ztt-bang-tag,
     #urlbar .ztt-bang-menu:empty { display:none!important; }

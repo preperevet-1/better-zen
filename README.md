@@ -1,4 +1,4 @@
-# Zen Tidy Tabs 0.14.80
+# Zen Tidy Tabs 0.14.81
 
 У Float Search введи @ і вибери ChatGPT, Perplexity, Claude, Genius, Pinterest або YouTube. Скорочення відповідно — @gpt, @pplx, @cl, @gen, @pin та @yt. Наприклад, введи @genius та пробіл, потім назву пісні й Enter. Backspace на початку запиту прибирає тег.
 
