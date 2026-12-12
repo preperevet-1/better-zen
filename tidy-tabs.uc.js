@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.82
+// @version        0.14.83
 // ==/UserScript==
 (() => {
   'use strict';
@@ -97,9 +97,9 @@
     let best = null, score = -1;
     for (const tab of tabs) {
       const essential = tab.hasAttribute('zen-essential');
-      if ((!essential && !tab.pinned) || tab.closing || !tab.linkedBrowser ||
+      if ((!essential && !tab.pinned && !tab.hasAttribute('pinned')) || tab.closing || !tab.linkedBrowser ||
           tab.hasAttribute('zia-essential-proxy') || tab.hasAttribute('zen-glance-tab')) continue;
-      const matches = [tab._zenPinnedInitialState?.entry?.url,tab.linkedBrowser.currentURI?.spec].some(spec => {
+      const matches = [tab._zenPinnedInitialState?.entry?.url,tab.linkedBrowser.currentURI?.spec,tab.linkedBrowser.browsingContext?.currentURI?.spec].some(spec => {
         if (!spec) return false;
         try {
           const {hostname,protocol} = new URL(spec);
@@ -113,6 +113,41 @@
       if (rank > score) { best = tab; score = rank; }
     }
     return best;
+  }
+
+  function submitBang(bar,url) {
+    const floating = bar.hasAttribute('zen-newtab');
+    const source = gBrowser.selectedTab;
+    const tabs = new Set([...gBrowser.tabs, ...document.querySelectorAll(
+      '.tabbrowser-tab:is([pinned],[zen-essential])'
+    )]);
+    const target = findBangTab(tabs,url,source,window.gZenWorkspaces?.activeWorkspace);
+    function navigate() {
+      if (destroyed) return;
+      if (target?.isConnected && !target.closing && target.linkedBrowser) {
+        gBrowser.selectedTab = target;
+        target.linkedBrowser.loadURI(Services.io.newURI(url), {
+          triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal()
+        });
+        target.linkedBrowser.focus();
+      } else {
+        window.openTrustedLinkIn(url,floating ? 'tab' : 'current',{
+          userContextId: source.userContextId || 0
+        });
+      }
+    }
+    // Zen caches the field on dismissal. Finish as a picked result before
+    // switching tabs, keeping the destination URL out of the search field.
+    bar.value = '';
+    if (floating && bar._zenHandleUrlbarClose) {
+      bar._zenHandleUrlbarClose(true,true);
+      // Zen removes zen-newtab and reverts the input on the next task.
+      window.setTimeout(navigate,0);
+    } else {
+      bar.view.close({elementPicked:true});
+      bar.handleRevert();
+      navigate();
+    }
   }
 
   function installBangs() {
@@ -197,20 +232,11 @@
       } else if (active && key === 'Enter') {
         if (input.value.trim()) {
           const url = bangURL(active,input.value);
+          event.preventDefault();
+          event.stopImmediatePropagation();
           reset();
-          bar.view.close();
-          const target = findBangTab(gBrowser.tabs,url,gBrowser.selectedTab,window.gZenWorkspaces?.activeWorkspace);
-          if (target) {
-            bar.handleRevert();
-            gBrowser.selectedTab = target;
-            target.linkedBrowser.loadURI(Services.io.newURI(url), {
-              triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal()
-            });
-            target.linkedBrowser.focus();
-          } else {
-            bar.value = url;
-            bar.handleCommand(event);
-          }
+          submitBang(bar,url);
+          return;
         }
       } else if (!active || !['ArrowUp','ArrowDown','Tab'].includes(key)) return;
       event.preventDefault();

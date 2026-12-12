@@ -105,3 +105,37 @@ for (const service of matchBangs('@')) {
   assert.equal(findBangTab([pin],url),pin);
 }
 console.log('Pinned and Essential routing tests passed');
+const perplexityURL = 'https://www.perplexity.ai/search?q=research';
+const restoredPin = fakePin('https://perplexity.ai/');
+restoredPin.pinned = false;
+restoredPin.hasAttribute = key => key === 'pinned';
+assert.equal(findBangTab([restoredPin],perplexityURL),restoredPin);
+const pendingPin = fakePin('about:blank');
+pendingPin.linkedBrowser.browsingContext = {currentURI:{spec:'https://perplexity.ai/'}};
+assert.equal(findBangTab([pendingPin],perplexityURL),pendingPin);
+
+// Simulate Zen's deferred new-tab dismissal with a sidebar-only pin.
+const script = require('node:fs').readFileSync(__dirname+'/tidy-tabs.uc.js','utf8');
+const submit = script.slice(script.indexOf('  function submitBang('),script.indexOf('  function installBangs('));
+const calls = [];
+const mockBrowser = {tabs:[],selectedTab:{}};
+const bar = {
+  value:'research',hasAttribute:key=>key==='zen-newtab',
+  _zenHandleUrlbarClose(switched,picked) {
+    assert.equal(this.value,'');
+    assert.ok(switched && picked);
+    calls.push('close');
+  }
+};
+restoredPin.isConnected = true;
+restoredPin.linkedBrowser.loadURI = uri=>calls.push(uri);
+restoredPin.linkedBrowser.focus = ()=>calls.push('focus');
+require('node:vm').runInNewContext(submit+';submitBang(bar,url)',{
+  bar,url:perplexityURL,gBrowser:mockBrowser,findBangTab,destroyed:false,
+  document:{querySelectorAll:()=>[restoredPin]},
+  window:{setTimeout:fn=>fn(),openTrustedLinkIn:()=>assert.fail('unexpected new tab')},
+  Services:{io:{newURI:url=>url},scriptSecurityManager:{getSystemPrincipal:()=>null}}
+});
+assert.equal(mockBrowser.selectedTab,restoredPin);
+assert.deepEqual(calls,['close',perplexityURL,'focus']);
+console.log('Float Search and sidebar pin regression passed');
