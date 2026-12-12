@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.79
+// @version        0.14.80
 // ==/UserScript==
 (() => {
   'use strict';
@@ -73,18 +73,20 @@
       !tab.hasAttribute('zen-glance-tab') && !tab.group;
   }
   const bangs = [
-    ['chatgpt','ChatGPT','#087f68','https://chatgpt.com/?q='],
-    ['perplexity','Perplexity','#096c75','https://www.perplexity.ai/search?q='],
-    ['claude','Claude','#a84727','https://claude.ai/new?q='],
-    ['genius','Genius','#ffff64','https://genius.com/search?q='],
-    ['pinterest','Pinterest','#c80022','https://www.pinterest.com/search/pins/?q='],
-    ['youtube','YouTube','#d90000','https://www.youtube.com/results?search_query=']
+    ['chatgpt','ChatGPT','#087f68','https://chatgpt.com/?q=','gpt','Ask ChatGPT'],
+    ['perplexity','Perplexity','#096c75','https://www.perplexity.ai/search?q=','pplx','Ask Perplexity'],
+    ['claude','Claude','#a84727','https://claude.ai/new?q=','cl','Ask Claude'],
+    ['genius','Genius','#ffff64','https://genius.com/search?q=','gen','Genius'],
+    ['pinterest','Pinterest','#c80022','https://www.pinterest.com/search/pins/?q=','pin','Pinterest'],
+    ['youtube','YouTube','#d90000','https://www.youtube.com/results?search_query=','yt','YouTube']
   ];
   function matchBangs(value) {
     const match = /^@([a-z]*)(\s[\s\S]*)?$/i.exec(value);
     if (!match) return [];
     const prefix = match[1].toLowerCase();
-    return bangs.filter(([key]) => match[2] ? key === prefix : key.startsWith(prefix));
+    return bangs.filter(([key, , , , alias]) =>
+      [key,alias].some(token => match[2] ? token === prefix : token.startsWith(prefix))
+    );
   }
   function bangURL(service, query) {
     return service[3] + encodeURIComponent(query.trim());
@@ -145,7 +147,7 @@
         row.setAttribute('role','option');
         const badge = node('span','ztt-bang-tag');
         paint(badge,service);
-        row.append(badge,node('span','','@'+service[0]));
+        row.append(badge,node('span','',service[5]));
         row.onmousedown = e => {
           if (e.button !== 0) return;
           e.preventDefault();

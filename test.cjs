@@ -73,3 +73,15 @@ for (const service of matchBangs('@')) {
   assert.equal(url.searchParams.get(service[0] === 'youtube' ? 'search_query' : 'q'), 'пісня & C++ #1');
 }
 console.log('Bang tests passed');
+for (const [alias,key,caption] of [
+  ['gpt','chatgpt','Ask ChatGPT'], ['pplx','perplexity','Ask Perplexity'],
+  ['cl','claude','Ask Claude'], ['gen','genius','Genius'],
+  ['pin','pinterest','Pinterest'], ['yt','youtube','YouTube']
+]) {
+  const full = matchBangs('@'+key+' query');
+  assert.equal(full.length,1);
+  assert.equal(full[0][5],caption);
+  assert.deepEqual(matchBangs('@'+alias),full);
+  assert.deepEqual(matchBangs('@'+alias.toUpperCase()+' запит'),full);
+}
+console.log('Shortcut and caption tests passed');
