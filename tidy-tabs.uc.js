@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.85
+// @version        0.14.86
 // ==/UserScript==
 (() => {
   'use strict';
@@ -164,7 +164,9 @@
     const tag = node('span','ztt-bang-tag');
     const menu = node('div','ztt-bang-menu');
     menu.setAttribute('role','listbox');
-    bar.querySelector('.urlbar-input-container').after(menu);
+    const panel = node('div','ztt-bang-panel');
+    panel.append(menu);
+    bar.querySelector('.urlbar-input-container').after(panel);
     (input.closest('.urlbar-input-box') || input).before(tag);
     const opts = {capture:true,signal:abort.signal};
     let active, choices = [], index = 0;
@@ -258,7 +260,7 @@
       }
     },opts);
     abort.signal.addEventListener('abort',() => {
-      reset(); tag.remove(); menu.remove();
+      reset(); tag.remove(); panel.remove();
     },{once:true});
   }
 
@@ -7286,10 +7288,14 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     }
     #urlbar .urlbarView-row :is(.urlbarView-favicon,.urlbarView-type-icon,.urlbarView-icon),
     #urlbar[ztt-bang] .urlbarView, #urlbar:not([ztt-bang="active"]) .urlbar-input-container .ztt-bang-tag,
-    #urlbar .ztt-bang-menu:empty { display:none!important; }
+    #urlbar .ztt-bang-panel:has(> .ztt-bang-menu:empty) { display:none!important; }
+    #urlbar .ztt-bang-panel {
+      position:relative; margin:0 10px; padding:10px 0;
+      border-top:1px solid color-mix(in srgb,currentColor 10%,transparent);
+    }
     #urlbar .ztt-bang-menu { --ztt-bang-row-height:41px;
       position:relative; box-sizing:content-box; max-height:min(50vh, calc(5 * var(--ztt-bang-row-height)));
-      overflow-y:auto; overscroll-behavior:contain; padding:0 10px; margin-bottom:10px; border-top:1px solid color-mix(in srgb,currentColor 10%,transparent); }
+      overflow-y:auto; overscroll-behavior:contain; }
     #urlbar .ztt-bang-row { box-sizing:border-box; height:var(--ztt-bang-row-height); display:flex; align-items:center; gap:10px; padding:8px 12px; border-radius:10px; }
     #urlbar .ztt-bang-row:is(:hover,[aria-selected="true"]) { background:color-mix(in srgb,currentColor 8%,transparent); }
     #urlbar .ztt-bang-tag { display:inline-flex; align-self:center; flex:none; padding:3px 9px; border-radius:10px; font:600 14px/19px system-ui; }
