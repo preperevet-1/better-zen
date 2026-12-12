@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.74
+// @version        0.14.76
 // ==/UserScript==
 (() => {
   'use strict';
@@ -310,6 +310,14 @@
     if (!state) return;
     for (const row of tabs) {
       if (!eligible(row, strip)) continue;
+      const previous = state.assignments.get(row);
+      if (previous && previous !== targetTopic) {
+        for (const remaining of members(strip,previous)) {
+          if (tabs.includes(remaining)) continue;
+          manualTabs.add(remaining);
+          saveGroup(remaining,previous);
+        }
+      }
       if (targetTopic) {
         manualTabs.add(row);
         state.assignments.set(row, targetTopic);
@@ -1465,7 +1473,7 @@
 
       const measureHeadings = () => (states.get(activeStrip())?.headers || []).map(node => {
         const box = node.getBoundingClientRect();
-        return {node, mid:box.top + box.height / 2};
+        return {node, height:box.height, mid:box.top + box.height / 2};
       });
 
       const measureRows = (keepOpen = null) => {
@@ -1519,6 +1527,7 @@
           }
           seen.add(node);
           const box = layoutTop(node);
+          if (!box.height) continue;
           // (showing its open tab: the name's height, where a tab can go in above that one)
           const header = closed?.hasAttribute("has-active") && node === closed ? headerOf(closed) : null;
           const head = header ? layoutTop(header).height : 0;
@@ -1815,23 +1824,38 @@
         // top of the list, below the first folder or back where it came from)
         // (and several selected tabs: Firefox placed them by its measure of the list, which the
         // drag had shifted, and two dragged a few rows down went to the end of it)
-        // Read the painted positions: the header and visible rows have already
-        // shifted to make the drop slot. Hidden members have no usable bounds.
+        // Use the same slot as the preview. Animated bounds can lag the pointer.
         let topic = null;
-        if (below && !folder && !drag.folder && !drag.split) {
+        let topicAnchor = null;
+        if (below && !folder && !drag.folder && !drag.split && drag.headings.length) {
           const strip = activeStrip();
-          for (const {node} of drag.headings) {
-            const head = node.getBoundingClientRect();
-            if (!head.height || visualMid < head.top) continue;
-            const name = node.dataset.zttGroup;
-            let end = head.bottom;
-            for (const member of members(strip,name)) {
-              if (member === drag.tab || member.multiselected && drag.tab.multiselected) continue;
-              const box = member.getBoundingClientRect();
-              if (box.height) end = Math.max(end,box.bottom);
-            }
-            if (visualMid <= end) { topic = name; break; }
+          const state = states.get(strip);
+          const nextTab = next?.node;
+          const nextName = state?.assignments.get(nextTab);
+          const previousName = state?.assignments.get(prev?.node);
+          const heading = drag.headings.find(h => h.node.dataset.zttGroup === nextName);
+          if (heading?.beforeSlot) topic = nextName;
+          else if (previousName && !state.collapsed.has(previousName) &&
+                   visualMid <= prev.top + prev.delta + prev.height + drag.pitch * .55) {
+            topic = previousName;
           }
+          // A closed group's hidden rows still occupy a position in the DOM.
+          for (const h of drag.headings) {
+            const name = h.node.dataset.zttGroup;
+            if (!state?.collapsed.has(name)) continue;
+            const rows = members(strip,name).filter(t => t !== drag.tab && !(drag.tab.multiselected && t.multiselected));
+            if (!rows.length) continue;
+            if (Math.abs(visualMid - h.mid) < h.height * .4) {
+              topic = name;
+              topicAnchor = rows[0];
+              break;
+            }
+            if (!h.beforeSlot && (!nextTab || (rows[0].compareDocumentPosition(nextTab) & Node.DOCUMENT_POSITION_FOLLOWING))) {
+              topicAnchor = rows[0];
+              break;
+            }
+          }
+          if (!topicAnchor && previousName && previousName === nextName) topic = previousName;
         }
         const hand = !!(below || topic || states.get(activeStrip())?.assignments.has(drag.tab) || drag.folder || drag.split || folder || pf || (nf && isFolderStart(next, nf)) || crosses || drag.companions);
         // a tap going into or out of a folder (Zen's own are muted during a drag), not for
@@ -1839,7 +1863,7 @@
         if (drag.target && folder !== drag.target.folder) {
           tap();
         }
-        drag.target = { folder, topic, atEnd, first: !!first, prev, next, below, sameNext: same(next), slotTop, hand };
+        drag.target = { folder, topic, topicAnchor, atEnd, first: !!first, prev, next, below, sameNext: same(next), slotTop, hand };
         setDropSlot(folder, topic);
       };
 
@@ -2366,13 +2390,18 @@
         }
         const visualMid = drag.origin + dy + drag.height / 2;
         const originMid = drag.origin + drag.height / 2;
-        for (const {node, mid} of drag.headings) {
+        for (const heading of drag.headings) {
+          const {node, mid, height} = heading;
           const below = mid > originMid;
+          const edge = below ? mid - height / 2 : mid + height / 2;
+          const threshold = heading.crossed ? -10 : 8;
           const crossed = drag.essentials || drag.splitEssential ? below :
-            below ? visualMid > mid : visualMid < mid;
+            below ? visualMid > edge + threshold : visualMid < edge - threshold;
+          heading.crossed = crossed;
+          heading.beforeSlot = below === crossed;
           place(node, crossed ? (below ? -drag.pitch : drag.pitch) : 0, false);
         }
-        const lastBottom = drag.rows.reduce((bottom,row) => Math.max(bottom,row.top + row.height), drag.origin + drag.height);
+        const lastBottom = drag.rows.reduce((bottom,row) => Math.max(bottom,row.top + row.height), Math.max(drag.origin + drag.height, ...drag.headings.map(h => h.mid + h.height / 2)));
         const viewport = gBrowser.tabContainer.getBoundingClientRect();
         // A pinned folder can land in an empty normal section below the last row.
         const bottom = drag.folder ? document.getElementById("navigator-toolbox").getBoundingClientRect().bottom : Math.min(viewport.bottom, lastBottom);
@@ -2699,6 +2728,10 @@
           }
         }
         pinFor(tab, !target.below);
+        if (target.topicAnchor?.isConnected) {
+          placeBefore(tab, target.topicAnchor);
+          return;
+        }
         const folder = target.folder;
         if (folder && isCollapsed(folder)) {
           parkInFolder(tab, folder, target.first);
@@ -5705,7 +5738,7 @@
             });
           }
           header.addEventListener('click',event => {
-            if (!event.target.closest('button,input')) setExpanded(s.collapsed.has(name));
+            if (!header.dataset.zttDragged && !event.target.closest('button,input')) setExpanded(s.collapsed.has(name));
           });
           header.addEventListener('keydown',event => {
             if (event.target !== header || !['Enter',' ','ArrowLeft','ArrowRight'].includes(event.key)) return;
@@ -5802,16 +5835,17 @@
       }
       ${glanceCard} .browserStack[ztt-expanding] { margin-block: 0 !important; }
       ${glanceCard}:has(> .zen-glance-sidebar-container) .browserStack:not([ztt-expanding]) {
-        margin-top: calc(max(10px, 1.2vh) + 46px) !important;
+        margin-top: calc(max(10px, 1.2vh) + var(--zen-browser-toolbar-height,34px)) !important;
         border-start-start-radius: 0 !important;
         border-start-end-radius: 0 !important;
       }
       ${glanceCard} > .zen-glance-sidebar-container {
         inset: max(10px, 1.2vh) 0 auto !important;
-        height: 46px; box-sizing: border-box; max-width: none;
-        flex-direction: row; align-items: center; gap: 6px; padding: 0 10px;
+        height:var(--zen-browser-toolbar-height,34px); box-sizing:border-box; max-width:none;
+        overflow:visible; -moz-window-dragging:no-drag; transition:none;
+        flex-direction: row; align-items: center; gap:4px; padding:4px;
         color: var(--ztt-site-ink,var(--toolbar-color)); background: var(--ztt-site-color,var(--toolbar-bgcolor, Canvas));
-        border-radius: 17px 17px 0 0; corner-shape: squircle; border-bottom: 1px solid color-mix(in srgb,currentColor 15%,transparent);
+        border-radius: 17px 17px 0 0; corner-shape: squircle; border-bottom:0;
         transform: none !important;
       }
       ${glanceCard} .zen-glance-sidebar-container :is(toolbarbutton,.ztt-glance-nav) {
@@ -5834,21 +5868,32 @@
         -moz-context-properties:fill,fill-opacity; fill:currentColor; fill-opacity:.78;
       }
       .ztt-glance-nav:disabled { opacity: .35; }
-      .ztt-glance-field {
-        display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; column-gap:3px; flex:1; min-width:0;
-        grid-template-rows:32px; height:32px; padding:0 4px 0 10px; border-radius:10px;
-        background:transparent; position:relative;
+      ${glanceCard} .zen-glance-sidebar-container.zen-browser-toolbar toolbarbutton {
+        width:auto; min-width:0; height:26px; padding:4px 8px; border-radius:6px;
+        visibility:visible; background:transparent; color:inherit!important;
       }
-      .ztt-glance-field:not(:hover):not(:focus-within) { color:color-mix(in srgb,var(--ztt-site-ink,var(--toolbar-color)) 65%,var(--ztt-site-color,Canvas)); }
-      .ztt-glance-field:hover { background:color-mix(in srgb,currentColor 6%,transparent); }
-      .ztt-glance-field input:focus-visible { outline:none !important; box-shadow:none !important; }
-      ${glanceCard} > .zen-glance-sidebar-container:has(.ztt-glance-results:not([hidden])) { contain:none; }
-      .ztt-glance-field:has(.ztt-glance-results:not([hidden])) {
-        height:auto; align-self:flex-start; margin-top:7px; z-index:2;
-        border-radius:13px; overflow:hidden;
+      ${glanceCard} .zen-glance-sidebar-container.zen-browser-toolbar toolbarbutton:hover {
+        background:color-mix(in srgb,currentColor 10%,transparent);
+      }
+      ${glanceCard} .zen-browser-toolbar .zen-browser-toolbar-url { padding:0 4px 0 0; }
+      ${glanceCard} .zen-browser-toolbar .zen-browser-toolbar-address { display:block; overflow:hidden; text-overflow:ellipsis; }
+      ${glanceCard} .zen-browser-toolbar .zen-browser-toolbar-address-box { min-width:0; }
+      .ztt-glance-field { position:relative; flex:1; min-width:0; display:flex;
+        justify-content:center; align-items:center; -moz-window-dragging:no-drag; }
+      .ztt-glance-field input { display:none; }
+      ${glanceCard} .zen-browser-toolbar .zen-browser-toolbar-url > .toolbarbutton-icon { display:none!important; }
+      ${glanceCard} .zen-browser-toolbar toolbarbutton[disabled] > .toolbarbutton-icon { opacity:.4; }
+      ${glanceCard} .zen-glance-element-preview { visibility:hidden!important; }
+      .ztt-glance-field[data-editing] { display:grid; grid-template-columns:minmax(0,1fr);
+        align-self:flex-start; z-index:2; border-radius:13px; overflow:hidden;
         background:color-mix(in srgb,var(--ztt-site-color,Canvas) 95%,currentColor);
-        box-shadow:0 5px 16px #0002;
-      }
+        box-shadow:0 5px 16px #0002; padding:0 4px; }
+      .ztt-glance-field[data-editing] > :is(button,toolbarbutton) { display:none!important; }
+      .ztt-glance-field[data-editing] input { display:block; height:30px; padding:0 8px; margin:0;
+        outline:none!important; box-shadow:none!important; }
+      ${glanceCard} > .zen-glance-sidebar-container:has([data-editing]) { contain:none; }
+      .ztt-glance-domain { font:500 12px system-ui; color:inherit; opacity:.7; background:transparent;
+        min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border:0; }
       .ztt-glance-results { grid-column:1/-1; padding:3px 2px 6px 0; min-width:0; }
       .ztt-glance-results button { display:block; width:100%; text-align:start; color:inherit;
         background:transparent; border:0; border-radius:9px; padding:8px; font:menu;
@@ -6874,11 +6919,10 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
   outline-offset: -1px !important;
 }
 
-/* A coloured folder keeps its usual colour while a tab is dragged into it
- * (its shine marks it as the target): not the plain hover wash, and not the
- * hover tint either, which flickered off and on again as the tab dropped. */
-:root[zen-sidebar-expanded="true"] zen-folder[zia-folder-color]:not([zia-folder-color="white"])[zia-drop-slot]::before {
-  background-color: color-mix(in srgb, var(--zia-folder-swatch) var(--zia-folder-wash), transparent) !important;
+#tabbrowser-tabs zen-folder[zia-drop-slot]::before,
+#tabbrowser-tabs zen-folder[zia-drop-slot]::after {
+  background: transparent !important;
+  opacity: 0 !important;
 }
 :root[zen-sidebar-expanded="true"] zen-folder[zia-holding]::before,
 :root[zen-sidebar-expanded="true"] zen-folder[zia-holding]::after {
@@ -7090,9 +7134,15 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       box-sizing:border-box; font:inherit; color:inherit; caret-color:currentColor;
       margin:0!important; padding:0!important; border:0!important;
       outline:0!important; box-shadow:none!important; background:transparent!important; }
-    #tabbrowser-tabs zen-folder:not([zia-drop-slot]),
-    #tabbrowser-tabs zen-folder:not([zia-drop-slot])::before,
-    #tabbrowser-tabs zen-folder:not([zia-drop-slot])::after,
+    #tabbrowser-tabs zen-folder[zia-drop-slot] {
+      --tab-group-color:transparent!important;
+      --tab-group-color-pale:transparent!important;
+      --tab-group-line-color:transparent!important;
+      --tab-group-background-color:transparent!important;
+    }
+    #tabbrowser-tabs zen-folder,
+    #tabbrowser-tabs zen-folder::before,
+    #tabbrowser-tabs zen-folder::after,
     #tabbrowser-tabs zen-folder > .tab-group-label-container::after,
     #tabbrowser-tabs zen-folder > .tab-group-label-container,
     #tabbrowser-tabs zen-folder > .tab-group-label-container::before,
@@ -7844,8 +7894,23 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       const browser = bar.parentElement?.querySelector('browser');
       if (!browser) return;
       const content = document.createDocumentFragment();
+      const template = document.getElementById('zen-browser-toolbar-template')?.content;
+      const native = template?.querySelector('.zen-browser-toolbar-address') &&
+        ['back','forward','reload','copy-domain','url','site-info'].every(id => template.querySelector('.zen-browser-toolbar-' + id));
+      if (native) {
+        bar.classList.add('zen-browser-toolbar');
+        bar.setAttribute('split','');
+      }
       const nav = [];
       function makeButton(label, icon, action) {
+        if (native) {
+          const id = {back:'back',forward:'forward','zen-icons/reload':'reload','zen-icons/link':'copy-domain','zen-icons/permissions':'site-info',url:'url'}[icon];
+          const button = document.importNode(template.querySelector('.zen-browser-toolbar-' + id),true);
+          for (const attr of ['command','tooltip','data-l10n-id','zen-shortcut-tooltip-id']) button.removeAttribute(attr);
+          button.setAttribute('aria-label',label);
+          button.addEventListener('command',action);
+          return button;
+        }
         const button = node('button','ztt-glance-nav');
         button.type = 'button';
         button.setAttribute('aria-label',label);
@@ -7859,7 +7924,11 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       nav.push(makeButton('Back','back',() => browser.goBack()),
         makeButton('Forward','forward',() => browser.goForward()),
         makeButton('Reload','zen-icons/reload',() => browser.reload()));
-      content.append(...nav);
+      const navigation = document.createXULElement('hbox');
+      navigation.setAttribute('class','zen-browser-toolbar-navigation');
+      navigation.setAttribute('align','center');
+      navigation.append(...nav);
+      content.append(navigation);
       const field = node('div','ztt-glance-field');
       const input = node('input');
       input.type = 'text';
@@ -7907,7 +7976,12 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       }
       input.onfocus = () => { input.value = browser.currentURI?.spec || ''; input.select(); suggest(''); };
       input.oninput = () => suggest(input.value);
-      input.onblur = () => { ++queryId; results.hidden = true; update(); };
+      input.onblur = () => {
+        ++queryId;
+        results.hidden = true;
+        field.removeAttribute('data-editing');
+        update();
+      };
       input.onkeydown = event => {
         if (event.isComposing) return;
         if (event.key === 'Escape') {
@@ -7951,9 +8025,18 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
           'unified-extensions-view',settings);
       });
       settings.hidden = !!bar.closest('#zen-glance-detached');
-      field.append(input,copy,settings,results);
-      content.append(field);
+      function editAddress() {
+        field.setAttribute('data-editing','');
+        input.focus();
+      }
+      const domain = native ? makeButton('Address or search','url',editAddress) : node('button','ztt-glance-domain');
+      if (!native) domain.onclick = editAddress;
+      const label = domain.querySelector('.zen-browser-toolbar-address');
+      field.classList.add('zen-browser-toolbar-address-box');
+      field.append(copy,domain,input,results);
+      content.append(field,settings);
       bar.prepend(content);
+      const tintAfter = performance.now() + (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 245);
       let sampledPage, sampledURL, loadingSample, tintRequest = 0;
       async function tint(page) {
         if (!page) return;
@@ -7980,20 +8063,28 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
         const uri = browser.currentURI;
         const page = browser.browsingContext?.currentWindowGlobal;
         const loading = !!browser.webProgress?.isLoadingDocument;
-        if (page && (page !== sampledPage || uri?.spec !== sampledURL || (loadingSample && !loading))) {
+        if (page && performance.now() >= tintAfter && (page !== sampledPage || uri?.spec !== sampledURL || (loadingSample && !loading))) {
           sampledPage = page; sampledURL = uri?.spec; loadingSample = loading; tint(page);
         }
         if (document.activeElement !== input) {
-          let address = uri?.spec || '';
-          try { address = uri.displayHost || address; } catch {}
-          const name = browser.contentTitle;
-          const display = name && name !== address ? address + ' / ' + name : address;
-          if (input.value !== display) input.value = display;
+          const safe = uri && Services.io.createExposableURI(uri);
+          let address = safe?.displaySpec || '';
+          if (safe && ['http','https'].includes(safe.scheme)) {
+            address = Services.prefs.getBoolPref('zen.browser-toolbar.full-url',false)
+              ? address.replace(/^https?:\/\//,'').replace(/\/$/,'')
+              : safe.displayHost.replace(/^www\./,'');
+          }
+          if (label) {
+            if (label.getAttribute('value') !== address) label.setAttribute('value',address);
+          } else if (domain.textContent !== address) domain.textContent = address;
         }
-        nav[0].disabled = !browser.canGoBack;
-        nav[1].disabled = !browser.canGoForward;
+        nav[0].toggleAttribute('disabled',!browser.canGoBack);
+        nav[1].toggleAttribute('disabled',!browser.canGoForward);
       }
-      bars.set(bar,{update, nodes:[...nav,field]});
+      bars.set(bar,{update, nodes:[navigation,field,settings]});
+      if (performance.now() < tintAfter) setTimeout(() => {
+        if (bar.isConnected && bars.has(bar)) update();
+      },250);
       update();
       if (!refreshTimer) refreshTimer = setInterval(() => {
         for (const [element,entry] of bars) {
@@ -8031,7 +8122,11 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     abort.signal.addEventListener('abort', () => {
       gBrowser.removeTabsProgressListener(progress);
       observer.disconnect(); clearInterval(refreshTimer);
-      for (const {nodes} of bars.values()) nodes.forEach(el => el.remove());
+      for (const [bar,{nodes}] of bars) {
+        nodes.forEach(el => el.remove());
+        bar.classList.remove('zen-browser-toolbar');
+        bar.removeAttribute('split');
+      }
       bars.clear();
     },{once:true});
   }
@@ -8079,11 +8174,18 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
             axis, [frames[axis][0], frames[axis].at(-1)]
           ]));
           const opening = frames.scaleX[0] * frames.scaleY[0] < frames.scaleX[1] * frames.scaleY[1];
-          // Both transforms have the same function list so the compositor can
-          // interpolate directly at the display refresh rate.
-          options = opening
-            ? { ...options, duration: 300, easing: "cubic-bezier(.16,.64,.26,1)" }
-            : { ...options, duration: 240, easing: "cubic-bezier(.42,0,.56,1)" };
+          // Keep the page readable during the reveal and settle at Zen's exact endpoint.
+          if (opening) {
+            const x = frames.x[1], y = frames.y[1];
+            const dx = Math.max(-28,Math.min(28,(frames.x[0]-x)*.08));
+            const dy = Math.max(-20,Math.min(20,(frames.y[0]-y)*.08));
+            const end = `translate(${x}px,${y}px) scale(${frames.scaleX[1]},${frames.scaleY[1]})`;
+            const start = `translate(${x+dx}px,${y+dy}px) scale(${frames.scaleX[1]*.94},${frames.scaleY[1]*.94})`;
+            frames = {transform:[start,end],opacity:[0,1]};
+            options = {...options,delay:0,duration:245,easing:'cubic-bezier(.2,.78,.22,1)'};
+          } else {
+            options = {...options,duration:210,easing:'cubic-bezier(.42,0,.56,1)'};
+          }
         }
       }
       return animate.call(this, element, frames, options, ...rest);
