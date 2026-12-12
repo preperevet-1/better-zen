@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.77
+// @version        0.14.78
 // ==/UserScript==
 (() => {
   'use strict';
@@ -325,7 +325,7 @@
       else state.assignments.delete(row);
       freshTabs.delete(row);
       row.toggleAttribute('ztt-group-member',!!targetTopic);
-      row.toggleAttribute('ztt-collapsed-member',!!targetTopic && state.collapsed.has(targetTopic) && !row.selected);
+      row.toggleAttribute('ztt-collapsed-member',!!targetTopic && state.collapsed.has(targetTopic));
       saveGroup(row, targetTopic || null, !targetTopic);
     }
     for (const tab of tabs) {
@@ -1648,9 +1648,9 @@
 
       const topLevel = (row) => (row.node.classList?.contains("tab-group-label-container") ? row.node.parentElement : row.node);
 
-      const setDropSlot = (folder) => {
+      const setDropSlot = (folder, topic = null) => {
         if (drag && !drag.folder) {
-          const narrow = !!folder;
+          const narrow = !!(folder || topic);
           if (narrow && !drag.moving.hasAttribute("ztt-folder-target")) {
             drag.moving.style.setProperty("--ztt-folder-inset", drag.moving.getBoundingClientRect().width * .1 + "px");
           }
@@ -1875,7 +1875,7 @@
         const keepSlot = below && !drag.tab.pinned && !drag.tab.group && !drag.shifted.size &&
           !drag.headings.some(h => h.crossed) && (states.get(activeStrip())?.assignments.get(drag.tab) || null) === topic;
         drag.target = { folder, topic, topicAnchor, keepSlot, atEnd, first: !!first, prev, next, below, sameNext: same(next), slotTop, hand };
-        setDropSlot(folder);
+        setDropSlot(folder, topic);
       };
 
       const paintedFolders = new Set();
@@ -5686,7 +5686,7 @@
     for (const tab of tabsIn(strip)) {
       const name = s.assignments.get(tab);
       tab.toggleAttribute('ztt-group-member',!!name);
-      tab.toggleAttribute('ztt-collapsed-member',s.collapsed.has(name) && !tab.selected);
+      tab.toggleAttribute('ztt-collapsed-member',s.collapsed.has(name));
       if (name && name !== lastName && (manualTabs.has(tab) || members(strip, name).length >= 2)) {
         let header = previous.find(h => h.dataset.zttGroup === name && !kept.includes(h));
         if (!header) {
@@ -5698,7 +5698,14 @@
           close.setAttribute('aria-label','Close group: ' + name);
           close.setAttribute('tooltip','ztt-silent-tooltip');
           close.addEventListener('click',event => { event.stopPropagation(); clear(strip,name); });
-          header.append(label,close);
+          const chevron = node('button','ztt-chevron');
+          chevron.type = 'button';
+          chevron.setAttribute('aria-label',name);
+          chevron.addEventListener('click',event => {
+            event.stopPropagation();
+            setExpanded(s.collapsed.has(name));
+          });
+          header.append(label,chevron,close);
           header.addEventListener('dblclick',event => {
             if (!event.target.closest('button')) renameGroup(strip,name);
           });
@@ -5706,7 +5713,7 @@
             if (busy || header.dataset.zttDragged || header.querySelector('input')) return;
             if (expand === !s.collapsed.has(name)) return;
             const allRows = members(strip,name);
-            const rows = allRows.filter(row => !row.selected);
+            const rows = allRows;
             const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
             const heights = rows.map(row => row.getBoundingClientRect().height);
             for (const row of rows) {
@@ -5781,6 +5788,7 @@
           }
         }
         header.setAttribute('aria-expanded',String(!s.collapsed.has(name)));
+        header.querySelector('.ztt-chevron').setAttribute('aria-expanded',header.getAttribute('aria-expanded'));
         header.setAttribute('aria-label', name);
         if (header.nextElementSibling !== tab) strip.insertBefore(header, tab);
         kept.push(header);
@@ -5907,32 +5915,21 @@
       }
       .ztt-glance-field { position:relative; flex:1; min-width:0; display:flex;
         justify-content:center; align-items:center; -moz-window-dragging:no-drag; }
-      .ztt-glance-field input { display:none; }
+      #tabbrowser-tabs .tabbrowser-tab .tabbrowser-tab[zen-glance-tab],
+      #tabbrowser-tabs .tabbrowser-tab .tabbrowser-tab:has(.tab-stack) { display:none!important; }
+      .browserStack > .zen-browser-toolbar[split]:not([developer])[ztt-tinted] {
+        background-color:var(--ztt-site-color)!important;
+        color:var(--ztt-site-ink)!important;
+        transition:background-color 75ms ease-out,color 75ms ease-out!important;
+      }
       ${glanceCard} .zen-browser-toolbar .zen-browser-toolbar-url > .toolbarbutton-icon { display:none!important; }
       ${glanceCard} .zen-browser-toolbar toolbarbutton[disabled] > .toolbarbutton-icon { opacity:.4; }
       ${glanceCard} .zen-glance-element-preview { visibility:hidden!important; }
-      .ztt-glance-field[data-editing] { display:grid; grid-template-columns:minmax(0,1fr);
-        align-self:flex-start; z-index:2; border-radius:13px; overflow:hidden;
-        background:color-mix(in srgb,var(--ztt-site-color,Canvas) 95%,currentColor);
-        box-shadow:0 5px 16px #0002; padding:0 4px; }
-      .ztt-glance-field[data-editing] > :is(button,toolbarbutton) { display:none!important; }
-      .ztt-glance-field[data-editing] input { display:block; height:30px; padding:0 8px; margin:0;
-        outline:none!important; box-shadow:none!important; }
-      ${glanceCard} > .zen-glance-sidebar-container:has([data-editing]) { contain:none; }
       .ztt-glance-domain { font:500 12px system-ui; color:inherit; opacity:.7; background:transparent;
         min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border:0; }
-      .ztt-glance-results { grid-column:1/-1; padding:3px 2px 6px 0; min-width:0; }
-      .ztt-glance-results button { display:block; width:100%; text-align:start; color:inherit;
-        background:transparent; border:0; border-radius:9px; padding:8px; font:menu;
-        overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-      .ztt-glance-results button:is(:hover,[data-active]) { background:color-mix(in srgb,currentColor 9%,transparent); }
       #tabbrowser-tabpanels .browserSidebarContainer { transition:box-shadow 225ms ease; }
       #tabbrowser-tabpanels:has(.zen-glance-overlay:not([fade-out="true"])) .browserSidebarContainer {
         box-shadow:0 0 0 transparent !important;
-      }
-      .ztt-glance-field input {
-        flex:1; min-width:0; font:menu; color:inherit; border:0;
-        outline:none; background:transparent; text-overflow:ellipsis;
       }
       ${glanceCard} .zen-glance-sidebar-container toolbarbutton {
         animation:none !important; transition:none !important; scale:1 !important;
@@ -6987,12 +6984,14 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     }
     #tabbrowser-tabs .tabbrowser-tab[ztt-topic-folded] { display:none!important; }
     :root .tabbrowser-tab .tabbrowser-tab[zen-glance-tab] { display:none!important; }
-    :root[zen-sidebar-expanded="true"] .zen-workspace-normal-tabs-section > tab[ztt-collapsed-member]:not([ztt-fold-animating]) { display:none!important; }
+    :root[zen-sidebar-expanded="true"] #tabbrowser-tabs .zen-workspace-normal-tabs-section > tab[ztt-collapsed-member]:not([ztt-fold-animating]) { display:none!important; }
     tab[ztt-fold-animating] { min-height:0!important; overflow:hidden!important; flex-grow:0!important; }
-    .ztt-header::after { content:''; width:14px; height:14px; flex:none; opacity:.7;
+    .ztt-chevron { appearance:none; border:0; background:transparent; color:inherit;
+      padding:4px; margin:-4px; flex:none; cursor:default; }
+    .ztt-chevron::before { content:''; display:block; width:14px; height:14px; opacity:.7;
       background:currentColor; mask:url('chrome://global/skin/icons/arrow-down-12.svg') center / contain no-repeat; }
-    .ztt-header[aria-expanded="false"]::after { transform:rotate(-90deg); }
-    @media(prefers-reduced-motion:no-preference) { .ztt-header::after { transition:transform 165ms ease; } }
+    .ztt-chevron[aria-expanded="false"]::before { transform:rotate(-90deg); }
+    @media(prefers-reduced-motion:no-preference) { .ztt-chevron::before { transition:transform 165ms ease; } }
     .ztt-header, .ztt-header > .ztt-label { user-select:none!important; touch-action:none; }
     #tabbrowser-tabs .ztt-header[zia-shift] { transition:transform 100ms ease-out!important; }
     #tabbrowser-tabs .ztt-header[zia-dragging] { transition:none!important; }
@@ -7187,7 +7186,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     @media(prefers-reduced-motion:no-preference) {
       #urlbar #urlbar-input, #urlbar #urlbar-input::placeholder { transition:color 110ms ease-out!important; }
     }
-    .ztt-header:has(> .ztt-name-input)::after, .ztt-name-input ~ .ztt-label { display:none; }
+    .ztt-header:has(> .ztt-name-input) > .ztt-chevron, .ztt-name-input ~ .ztt-label { display:none; }
     .ztt-header::before { content:''; position:absolute; inset:var(--zen-space-2,2px); z-index:-1;
       border-radius:var(--border-radius-medium); pointer-events:none; }
     .ztt-header:hover::before { background:var(--tab-background-color-hover); }
@@ -7659,6 +7658,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       ['#reload-button','Reload current page','key_reload'],
       ['.tab-audio-button','',''],
       ['.tabbrowser-tab','',''],
+      ['.zen-glance-sidebar-container .zen-browser-toolbar-site-info','Site settings',''],
       ['.ztt-glance-nav[aria-label]','',''],
       ['[tooltiptext],[title],toolbarbutton[aria-label]','','']
     ];
@@ -7916,7 +7916,6 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
   }
 
   function installGlanceToolbar() {
-    const {PrivateBrowsingUtils} = ChromeUtils.importESModule("resource://gre/modules/PrivateBrowsingUtils.sys.mjs");
     const root = document.getElementById('zen-main-app-wrapper');
     if (!root) return;
     const bars = new Map();
@@ -7925,6 +7924,10 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       if (bars.has(bar)) return;
       const browser = bar.parentElement?.querySelector('browser');
       if (!browser) return;
+      if (!bar.matches('.zen-glance-sidebar-container')) {
+        track(bar,browser,[],null);
+        return;
+      }
       const content = document.createDocumentFragment();
       const template = document.getElementById('zen-browser-toolbar-template')?.content;
       const native = template?.querySelector('.zen-browser-toolbar-address') &&
@@ -7938,7 +7941,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
         if (native) {
           const id = {back:'back',forward:'forward','zen-icons/reload':'reload','zen-icons/link':'copy-domain','zen-icons/permissions':'site-info',url:'url'}[icon];
           const button = document.importNode(template.querySelector('.zen-browser-toolbar-' + id),true);
-          for (const attr of ['command','tooltip','data-l10n-id','zen-shortcut-tooltip-id']) button.removeAttribute(attr);
+          for (const attr of ['command','tooltip','tooltiptext','title','data-l10n-id','zen-shortcut-tooltip-id']) button.removeAttribute(attr);
           button.setAttribute('aria-label',label);
           button.addEventListener('command',action);
           return button;
@@ -7962,94 +7965,13 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       navigation.append(...nav);
       content.append(navigation);
       const field = node('div','ztt-glance-field');
-      const input = node('input');
-      input.type = 'text';
-      input.setAttribute('aria-label','Address or search');
-      input.spellcheck = false;
-      const results = node('div','ztt-glance-results');
-      results.hidden = true;
-      let queryId = 0, active = -1;
-      async function suggest(term) {
-        const id = ++queryId;
-        active = -1;
-        const links = new Map();
-        for (const tab of gBrowser.tabs) {
-          const url = tab.linkedBrowser?.currentURI?.spec;
-          if (url && /^https?:/.test(url) && tab.linkedBrowser !== browser) links.set(url,tab.label);
-        }
-        if (!PrivateBrowsingUtils.isWindowPrivate(window)) {
-          try {
-            const {PlacesUtils} = ChromeUtils.importESModule('resource://gre/modules/PlacesUtils.sys.mjs');
-            const db = await PlacesUtils.promiseDBConnection();
-            const rows = await db.executeCached(
-              "SELECT url,title FROM moz_places WHERE hidden=0 AND visit_count>0 AND (url LIKE 'http://%' OR url LIKE 'https://%') AND (instr(lower(url),:q)>0 OR instr(lower(title),:q)>0) ORDER BY frecency DESC LIMIT 6",
-              {q:term.toLowerCase()});
-            for (const row of rows) links.set(row.getResultByName('url'),row.getResultByName('title'));
-          } catch {}
-        }
-        if (id !== queryId || document.activeElement !== input) return;
-        results.replaceChildren();
-        function add(label,value) {
-          const btn = node('button','',label);
-          btn.type = 'button'; btn.tabIndex = -1; btn.dataset.value = value;
-          btn.onmousedown = event => event.preventDefault();
-          btn.onclick = () => navigate(value);
-          results.append(btn);
-        }
-        if (term.trim()) add(term,term);
-        for (const [url,title] of links) {
-          const host = URL.parse(url)?.host;
-          if (!host || !(url+' '+title).toLowerCase().includes(term.toLowerCase())) continue;
-          add((title || host)+' — '+host,url);
-          if (results.childElementCount >= 5) break;
-        }
-        if (!results.childElementCount) add(browser.contentTitle || input.value,input.value);
-        results.hidden = false;
-      }
-      input.onfocus = () => { input.value = browser.currentURI?.spec || ''; input.select(); suggest(''); };
-      input.oninput = () => suggest(input.value);
-      input.onblur = () => {
-        ++queryId;
-        results.hidden = true;
-        field.removeAttribute('data-editing');
-        update();
-      };
-      input.onkeydown = event => {
-        if (event.isComposing) return;
-        if (event.key === 'Escape') {
-          event.stopPropagation(); event.preventDefault(); browser.focus(); return;
-        }
-        if (!results.hidden && ['ArrowUp','ArrowDown'].includes(event.key)) {
-          event.preventDefault();
-          const rows = [...results.children];
-          active = (active + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length;
-          rows.forEach((row,i) => row.toggleAttribute('data-active',i === active));
-          return;
-        }
-        if (event.key !== 'Enter') return;
-        event.preventDefault(); event.stopPropagation();
-        navigate(results.children[active]?.dataset.value || input.value);
-      };
-      function navigate(value) {
-        if (!value.trim()) return;
-        try {
-          const fixup = Services.uriFixup.getFixupURIInfo(value.trim(),
-            Ci.nsIURIFixup.FIXUP_FLAG_ALLOW_KEYWORD_LOOKUP |
-            (PrivateBrowsingUtils.isWindowPrivate(window) ? Ci.nsIURIFixup.FIXUP_FLAG_PRIVATE_CONTEXT : 0));
-          const uri = fixup.preferredURI;
-          if (!['https','http'].includes(uri?.scheme)) return;
-          browser.loadURI(uri,{triggeringPrincipal: Services.scriptSecurityManager.createNullPrincipal(browser.contentPrincipal.originAttributes),
-            postData:fixup.postData});
-          browser.focus();
-        } catch (error) { console.error('[Zen Tidy Tabs] Glance navigation',error); }
-      };
       const copy = makeButton('Copy link','zen-icons/link', () => {
         const uri = browser.currentURI;
         if (!uri) return;
         Cc['@mozilla.org/widget/clipboardhelper;1'].getService(Ci.nsIClipboardHelper).copyString(uri.spec);
         window.gZenUIManager.showToast('zen-copy-urls-confirmation',{l10nArgs:{count:1},timeout:3000});
       });
-      const settings = makeButton('Site settings and extensions','zen-icons/permissions', event => {
+      const settings = makeButton('Site settings','zen-icons/permissions', event => {
         const tab = gBrowser.getTabForBrowser(browser);
         if (!tab) return;
         if (gBrowser.selectedTab !== tab) gBrowser.selectedTab = tab;
@@ -8058,27 +7980,47 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       });
       settings.hidden = !!bar.closest('#zen-glance-detached');
       function editAddress() {
-        field.setAttribute('data-editing','');
-        input.focus();
+        const tab = gBrowser.getTabForBrowser(browser);
+        if (tab && gBrowser.selectedTab !== tab) gBrowser.selectedTab = tab;
+        document.getElementById('Browser:OpenLocation').doCommand();
       }
       const domain = native ? makeButton('Address or search','url',editAddress) : node('button','ztt-glance-domain');
       if (!native) domain.onclick = editAddress;
       const label = domain.querySelector('.zen-browser-toolbar-address');
       field.classList.add('zen-browser-toolbar-address-box');
-      field.append(copy,domain,input,results);
+      field.addEventListener('click',event => {
+        if (event.target === field) editAddress();
+      });
+      field.append(copy,domain);
       content.append(field,settings);
       bar.prepend(content);
-      const tintAfter = performance.now() + (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 245);
+      track(bar,browser,[navigation,field,settings],update);
+      function update(uri) {
+        const safe = uri && Services.io.createExposableURI(uri);
+        let address = safe?.displaySpec || '';
+        if (safe && ['http','https'].includes(safe.scheme)) {
+          address = Services.prefs.getBoolPref('zen.browser-toolbar.full-url',false)
+            ? address.replace(/^https?:\/\//,'').replace(/\/$/,'')
+            : safe.displayHost.replace(/^www\./,'');
+        }
+        if (label) {
+          if (label.getAttribute('value') !== address) label.setAttribute('value',address);
+        } else if (domain.textContent !== address) domain.textContent = address;
+        nav[0].toggleAttribute('disabled',!browser.canGoBack);
+        nav[1].toggleAttribute('disabled',!browser.canGoForward);
+      }
+    }
+    function track(bar,browser,nodes,refresh) {
       let sampledPage, sampledURL, loadingSample, tintRequest = 0;
       async function tint(page) {
         if (!page) return;
         const request = ++tintRequest;
         try {
           const {width} = browser.getBoundingClientRect();
-          if (!width) return;
+          if (!width) { sampledPage = null; return; }
           const bitmap = await page.drawSnapshot(new DOMRect(0,2,width,8),.25,'#ffffff');
           try {
-            if (request !== tintRequest || !bar.isConnected || page !== browser.browsingContext?.currentWindowGlobal) return;
+            if (destroyed || request !== tintRequest || !bars.has(bar) || !bar.isConnected || page !== browser.browsingContext?.currentWindowGlobal) return;
             const canvas = node('canvas'); canvas.width = 9; canvas.height = 1;
             const ctx = canvas.getContext('2d');
             ctx.drawImage(bitmap,0,0,9,1);
@@ -8086,37 +8028,22 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
             const colors = Array.from({length:9},(_,i)=>Array.from(pixels.slice(i*4,i*4+3)));
             colors.sort((a,b)=>a.reduce((x,y)=>x+y)-b.reduce((x,y)=>x+y));
             const [r,g,b] = colors[4];
+            bar.setAttribute('ztt-tinted','');
             bar.style.setProperty('--ztt-site-color',`rgb(${r},${g},${b})`);
             bar.style.setProperty('--ztt-site-ink',.2126*r+.7152*g+.0722*b > 145 ? '#222' : '#fff');
           } finally { bitmap.close(); }
         } catch {}
       }
-      function update() {
+      function update(force = false) {
         const uri = browser.currentURI;
         const page = browser.browsingContext?.currentWindowGlobal;
         const loading = !!browser.webProgress?.isLoadingDocument;
-        if (page && performance.now() >= tintAfter && (page !== sampledPage || uri?.spec !== sampledURL || (loadingSample && !loading))) {
+        if (page && (force || page !== sampledPage || uri?.spec !== sampledURL || (loadingSample && !loading))) {
           sampledPage = page; sampledURL = uri?.spec; loadingSample = loading; tint(page);
         }
-        if (document.activeElement !== input) {
-          const safe = uri && Services.io.createExposableURI(uri);
-          let address = safe?.displaySpec || '';
-          if (safe && ['http','https'].includes(safe.scheme)) {
-            address = Services.prefs.getBoolPref('zen.browser-toolbar.full-url',false)
-              ? address.replace(/^https?:\/\//,'').replace(/\/$/,'')
-              : safe.displayHost.replace(/^www\./,'');
-          }
-          if (label) {
-            if (label.getAttribute('value') !== address) label.setAttribute('value',address);
-          } else if (domain.textContent !== address) domain.textContent = address;
-        }
-        nav[0].toggleAttribute('disabled',!browser.canGoBack);
-        nav[1].toggleAttribute('disabled',!browser.canGoForward);
+        refresh?.(uri);
       }
-      bars.set(bar,{update, nodes:[navigation,field,settings]});
-      if (performance.now() < tintAfter) setTimeout(() => {
-        if (bar.isConnected && bars.has(bar)) update();
-      },250);
+      bars.set(bar,{update,nodes,browser});
       update();
       if (!refreshTimer) refreshTimer = setInterval(() => {
         for (const [element,entry] of bars) {
@@ -8127,34 +8054,42 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       },350);
     }
     const progress = {
-      onLocationChange(changedBrowser) {
-        for (const [bar,entry] of bars) {
-          if (bar.parentElement?.querySelector('browser') === changedBrowser) entry.update();
+      onLocationChange(changedBrowser,webProgress) {
+        if (webProgress && !webProgress.isTopLevel) return;
+        for (const entry of bars.values()) {
+          if (entry.browser === changedBrowser) entry.update(true);
         }
       },
       onStateChange(changedBrowser, webProgress, request, flags) {
-        if (webProgress?.isTopLevel && (flags & Ci.nsIWebProgressListener.STATE_STOP))
+        if (webProgress?.isTopLevel && (flags & Ci.nsIWebProgressListener.STATE_IS_WINDOW) && (flags & Ci.nsIWebProgressListener.STATE_STOP))
           this.onLocationChange(changedBrowser);
       }
     };
     gBrowser.addTabsProgressListener(progress);
-    const selector = '.zen-glance-sidebar-container';
+    const selector = '.zen-glance-sidebar-container, .browserStack > .zen-browser-toolbar[split]:not([developer])';
     function scan(element) {
       if (element.nodeType !== 1) return;
       if (element.matches(selector)) attach(element);
       else element.querySelectorAll(selector).forEach(attach);
     }
     const observer = new MutationObserver(records => {
-      for (const record of records) for (const added of record.addedNodes) scan(added);
+      for (const record of records) {
+        if (record.type === 'attributes') scan(record.target);
+        else for (const added of record.addedNodes) scan(added);
+      }
     });
     // Ordinary previews live in tabpanels. Detached previews attach directly to root.
-    observer.observe(gBrowser.tabpanels,{childList:true,subtree:true});
+    observer.observe(gBrowser.tabpanels,{childList:true,subtree:true,attributes:true,attributeFilter:['split','developer']});
     observer.observe(root,{childList:true});
     scan(root);
     abort.signal.addEventListener('abort', () => {
       gBrowser.removeTabsProgressListener(progress);
       observer.disconnect(); clearInterval(refreshTimer);
       for (const [bar,{nodes}] of bars) {
+        bar.removeAttribute('ztt-tinted');
+        bar.style.removeProperty('--ztt-site-color');
+        bar.style.removeProperty('--ztt-site-ink');
+        if (!nodes.length) continue;
         nodes.forEach(el => el.remove());
         bar.classList.remove('zen-browser-toolbar');
         bar.removeAttribute('split');
