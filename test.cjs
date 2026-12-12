@@ -61,3 +61,15 @@ for (const [url,title,topic] of [
  ['https://instagram.com','','Social Media'], ['https://suspilne.media','','News'],
  ['https://github.com/example/repo','','Programming']
 ]) assert.equal(classify({url,title}),topic);
+
+const { matchBangs, bangURL } = require('./tidy-tabs.uc.js');
+assert.deepEqual(matchBangs('@').map(([key]) => key), ['chatgpt','perplexity','claude','genius','pinterest','youtube']);
+assert.equal(matchBangs('@google').length, 0);
+assert.equal(matchBangs('mail@genius').length, 0);
+assert.equal(matchBangs('@GENIUS song')[0][0], 'genius');
+assert.equal(matchBangs('@p').length, 2);
+for (const service of matchBangs('@')) {
+  const url = new URL(bangURL(service,'  пісня & C++ #1  '));
+  assert.equal(url.searchParams.get(service[0] === 'youtube' ? 'search_query' : 'q'), 'пісня & C++ #1');
+}
+console.log('Bang tests passed');

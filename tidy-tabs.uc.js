@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.78
+// @version        0.14.79
 // ==/UserScript==
 (() => {
   'use strict';
@@ -72,8 +72,128 @@
       !tab.hasAttribute('zen-essential') && !tab.hasAttribute('zen-empty-tab') &&
       !tab.hasAttribute('zen-glance-tab') && !tab.group;
   }
+  const bangs = [
+    ['chatgpt','ChatGPT','#087f68','https://chatgpt.com/?q='],
+    ['perplexity','Perplexity','#096c75','https://www.perplexity.ai/search?q='],
+    ['claude','Claude','#a84727','https://claude.ai/new?q='],
+    ['genius','Genius','#ffff64','https://genius.com/search?q='],
+    ['pinterest','Pinterest','#c80022','https://www.pinterest.com/search/pins/?q='],
+    ['youtube','YouTube','#d90000','https://www.youtube.com/results?search_query=']
+  ];
+  function matchBangs(value) {
+    const match = /^@([a-z]*)(\s[\s\S]*)?$/i.exec(value);
+    if (!match) return [];
+    const prefix = match[1].toLowerCase();
+    return bangs.filter(([key]) => match[2] ? key === prefix : key.startsWith(prefix));
+  }
+  function bangURL(service, query) {
+    return service[3] + encodeURIComponent(query.trim());
+  }
+
+  function installBangs() {
+    const bar = window.gURLBar;
+    const input = bar?.inputField;
+    if (!input) return;
+    const tag = node('span','ztt-bang-tag');
+    const menu = node('div','ztt-bang-menu');
+    menu.setAttribute('role','listbox');
+    bar.querySelector('.urlbar-input-container').after(menu);
+    (input.closest('.urlbar-input-box') || input).before(tag);
+    const opts = {capture:true,signal:abort.signal};
+    let active, choices = [], index = 0;
+    function paint(el,[key,label,color]) {
+      el.textContent = label;
+      el.style.backgroundColor = color;
+      el.style.color = key === 'genius' ? '#111' : '#fff';
+    }
+    function reset() {
+      active = null;
+      choices = [];
+      index = 0;
+      bar.removeAttribute('ztt-bang');
+      menu.replaceChildren();
+      tag.textContent = '';
+    }
+    function select(service,query = '') {
+      reset();
+      active = service;
+      paint(tag,service);
+      bar.setAttribute('ztt-bang','active');
+      input.value = query;
+      input.setSelectionRange(query.length,query.length);
+    }
+    function highlight() {
+      Array.from(menu.children).forEach((row,i) => row.setAttribute('aria-selected',String(i === index)));
+    }
+    input.addEventListener('input',event => {
+      if (active) {
+        event.stopImmediatePropagation();
+        return;
+      }
+      reset();
+      if (!input.value.startsWith('@')) return;
+      event.stopImmediatePropagation();
+      bar.controller?.stopQuery?.();
+      choices = matchBangs(input.value);
+      if (choices.length && /\s/.test(input.value)) {
+        select(choices[0],input.value.replace(/^@\S+\s+/, ''));
+        return;
+      }
+      bar.setAttribute('ztt-bang','menu');
+      for (const service of choices) {
+        const row = node('div','ztt-bang-row');
+        row.setAttribute('role','option');
+        const badge = node('span','ztt-bang-tag');
+        paint(badge,service);
+        row.append(badge,node('span','','@'+service[0]));
+        row.onmousedown = e => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          select(service);
+        };
+        menu.append(row);
+      }
+      highlight();
+    },opts);
+    window.addEventListener('keydown',event => {
+      if (event.target !== input || event.isComposing || !bar.hasAttribute('ztt-bang')) return;
+      const key = event.key;
+      if (key === 'Escape' || (active && key === 'Backspace' && !input.selectionEnd)) {
+        reset();
+        input.value = '';
+        input.dispatchEvent(new InputEvent('input',{bubbles:true}));
+      } else if (!active && !choices.length) {
+        if (!['Enter','ArrowUp','ArrowDown','Tab'].includes(key)) return;
+      } else if (!active && ['ArrowDown','ArrowUp'].includes(key)) {
+        index = (index + (key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length;
+        highlight();
+      } else if (!active && ['Enter','Tab',' '].includes(key)) {
+        select(choices[index]);
+      } else if (active && key === 'Enter') {
+        if (input.value.trim()) {
+          const url = bangURL(active,input.value);
+          reset();
+          bar.view.close();
+          bar.value = url;
+          bar.handleCommand(event);
+        }
+      } else if (!active || !['ArrowUp','ArrowDown','Tab'].includes(key)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    },opts);
+    input.addEventListener('blur',() => {
+      if (bar.hasAttribute('ztt-bang')) {
+        reset();
+        bar.handleRevert?.();
+      }
+    },opts);
+    abort.signal.addEventListener('abort',() => {
+      reset(); tag.remove(); menu.remove();
+    },{once:true});
+  }
+
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { classify, groupTabs, eligible, RULES }; return;
+    module.exports = { classify, groupTabs, eligible, RULES, matchBangs, bangURL }; return;
   }
   if (location.href !== 'chrome://browser/content/browser.xhtml') return;
   window.ZenTidyTabs?.destroy();
@@ -7090,6 +7210,14 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       list-style-image:url("chrome://browser/skin/zen-icons/search-glass.svg")!important;
       -moz-context-properties:fill; fill:currentColor; opacity:.65; }
     #urlbar:not([breakout-extend]) #urlbar-input { text-indent:2px!important; }
+    #urlbar .urlbarView-row :is(.urlbarView-favicon,.urlbarView-type-icon,.urlbarView-icon),
+    #urlbar[ztt-bang] .urlbarView, #urlbar:not([ztt-bang="active"]) .urlbar-input-container .ztt-bang-tag,
+    #urlbar .ztt-bang-menu:empty { display:none!important; }
+    #urlbar .ztt-bang-menu { position:relative; padding:6px 10px 10px; border-top:1px solid color-mix(in srgb,currentColor 10%,transparent); }
+    #urlbar .ztt-bang-row { display:flex; align-items:center; gap:10px; padding:8px 12px; border-radius:10px; }
+    #urlbar .ztt-bang-row:is(:hover,[aria-selected="true"]) { background:color-mix(in srgb,currentColor 8%,transparent); }
+    #urlbar .ztt-bang-tag { display:inline-flex; align-self:center; flex:none; padding:3px 9px; border-radius:10px; font:600 14px/19px system-ui; }
+    #urlbar .urlbar-input-container .ztt-bang-tag { margin-inline-end:8px; }
     #urlbar { --ztt-address-ink:light-dark(#929292,#aaa); }
     #urlbar:is(:hover,:focus-within) { --ztt-address-ink:light-dark(#111,#f4f4f4); }
     #urlbar #urlbar-input, #urlbar #urlbar-input::placeholder {
@@ -8221,6 +8349,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
         if (folderPreview.openPopup === openBesideFolder) delete folderPreview.openPopup;
       }, {once:true});
     }
+    installBangs();
     installGlanceToolbar();
     installGlanceMotion();
     installPlaybackIndicators();
