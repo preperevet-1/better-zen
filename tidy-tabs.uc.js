@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.90
+// @version        0.14.91
 // ==/UserScript==
 (() => {
   'use strict';
@@ -136,75 +136,33 @@
     if (!input) return;
     const {signal} = abort;
     const footer = node('div','ztt-search-footer');
-    const picker = node('div','ztt-sites');
-    const toggle = node('button','ztt-site-toggle','＋  Search sites');
-    const go = node('button','ztt-go');
-    go.setAttribute('aria-label','Go');
-    const label = node('span',null,'Go');
-    go.append(label,node('span',null,'↩'));
-    go.type = toggle.type = 'button';
-    footer.append(toggle,go);
-    function expand(open) {
-      toggle.setAttribute('aria-expanded',String(open));
-      picker.hidden = !open;
-      bar.toggleAttribute('ztt-picking',open);
-    }
+    const go = node('button','ztt-go','Go');
+    go.type = 'button';
+    footer.append(go);
+    bar.append(footer);
     function sync() {
-      const mode = bar.searchMode;
-      bar.toggleAttribute('ztt-site-mode',!!mode?.zenSiteSearch);
-      go.disabled = !input.value.trim() && !mode?.zenSiteSearch;
-      if (!bar.hasAttribute('open') || !bar.hasAttribute('breakout-extend')) expand(false);
+      bar.toggleAttribute('ztt-site-mode',!!bar.searchMode?.zenSiteSearch);
+      go.disabled = !input.value.trim();
     }
-    expand(false);
     try {
       const {ZenSiteSearch} = ChromeUtils.importESModule('resource:///modules/ZenSiteSearch.sys.mjs');
       const registry = extendSites(ZenSiteSearch);
       signal.addEventListener('abort',registry.release,{once:true});
-      const all = [...registry.sites];
-      for (const id of ['github','hacker-news','twitch','wikipedia']) {
-        const site = ZenSiteSearch.getById(id);
-        if (site) all.push(site);
-      }
-      for (const site of all) {
-        const item = node('button','ztt-site',site.id === 'twitter' ? 'X' : site.name);
-        item.style.setProperty('--site',site.color);
-        item.addEventListener('click',event => {
-          // Avoid sending the current page URL or an autofilled suffix.
-          const query = bar.userTypedValue ?? '';
-          expand(false);
-          bar.focus();
-          const {UrlbarShared} = ChromeUtils.importESModule('chrome://browser/content/urlbar/UrlbarShared.mjs');
-          bar.searchMode = {source:UrlbarShared.RESULT_SOURCE.ZEN_SITE_SEARCH,zenSiteSearch:site.id,isPreview:false};
-          bar.value = query;
-          bar.userTypedValue = query;
-          bar.startQuery({allowAutofill:false,event});
-          sync();
-        },{signal});
-        picker.append(item);
-      }
     } catch(error) {
       console.error('[Zen Tidy Tabs] Site search unavailable',error);
-      toggle.hidden = true;
     }
-    for (const el of [picker,footer]) {
-      el.addEventListener('mousedown',e=>e.preventDefault(),{signal});
-      bar.append(el);
-    }
-    toggle.addEventListener('click',()=>expand(picker.hidden),{signal});
-    go.addEventListener('click',event=>{ expand(false); bar.handleCommand(event); },{signal});
-    input.addEventListener('input',()=>{ expand(false); sync(); },{signal});
-    input.addEventListener('keydown',e=>{
-      if (picker.hidden) return;
-      expand(false);
-      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); }
-    },{capture:true,signal});
+    go.addEventListener('mousedown',e=>e.preventDefault(),{signal});
+    go.addEventListener('click',event=>{
+      if (input.value.trim()) bar.handleCommand(event);
+    },{signal});
+    input.addEventListener('input',sync,{signal});
     const watch = new MutationObserver(sync);
     watch.observe(bar,{attributes:true,attributeFilter:['open','breakout-extend','searchmode','usertyping','pageproxystate']});
     input.addEventListener('keyup',sync,{signal});
     bar.addEventListener('searchmodechanged',sync,{signal});
     sync();
     signal.addEventListener('abort',()=>{
-      watch.disconnect(); bar.removeAttribute("ztt-site-mode"); expand(false); footer.remove(); picker.remove();
+      watch.disconnect(); bar.removeAttribute("ztt-site-mode"); footer.remove();
     },{once:true});
   }
 
@@ -7226,46 +7184,46 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       list-style-image:url("chrome://browser/skin/zen-icons/search-glass.svg")!important;
       -moz-context-properties:fill; fill:currentColor; opacity:.65; }
     #urlbar:not([breakout-extend]) #urlbar-input { text-indent:2px!important; }
-    #urlbar :is(.ztt-search-footer,.ztt-sites) { display:none; }
+    #urlbar .ztt-search-footer { display:none; }
     :root #urlbar[breakout-extend][zen-floating-urlbar="true"] {
-      width:min(650px,calc(100vw - 32px))!important;
+      width:min(680px,calc(100vw - 32px))!important;
       min-width:0!important;
-      --urlbar-container-height:58px!important;
+      --urlbar-container-height:64px!important;
       --urlbarview-separator-color:transparent!important;
       --ztt-paper:light-dark(#fff,#222224);
       --ztt-ink:light-dark(#232427,#f6f6f7);
       --ztt-muted:color-mix(in srgb,var(--ztt-ink) 10%,transparent);
-      &, & .urlbar-background { border-radius:32px!important; corner-shape:superellipse(1.45); }
+      &, & .urlbar-background { border-radius:38px!important; corner-shape:superellipse(1.6); }
       & .urlbar-background {
         background:var(--ztt-paper)!important;
         outline:1px solid var(--ztt-muted)!important;
         box-shadow:0 2px 5px #0000000a,0 12px 38px #00000010!important;
       }
       & .urlbar-input-container { padding-inline:16px!important; }
-      & #urlbar-input { font:500 16px/1.4 system-ui!important; color:var(--ztt-ink)!important; }
+      & #urlbar-input { font:500 17px/1.4 system-ui!important; color:var(--ztt-ink)!important; }
       &[ztt-site-mode] :is(#identity-box,#urlbar-searchmode-switcher,.urlbar-searchmode-switcher,.searchmode-switcher) { display:none!important; }
       & .urlbarView { margin-inline:8px!important; width:auto!important; align-self:stretch; border:0!important; }
       & .urlbarView-results {
-        border-top:0!important; padding-block:0!important; max-height:240px!important;
-        max-height:clamp(40px,round(down,44vh,40px),240px)!important;
+        border-top:0!important; padding-block:0!important; max-height:264px!important;
+        max-height:clamp(44px,round(down,44vh,44px),264px)!important;
         scroll-snap-type:y mandatory;
         overflow-y:auto!important; scrollbar-width:thin;
       }
       & .urlbarView-row {
         --urlbarview-row-padding-block:0px;
-        --urlbarview-row-min-height:36px;
-        border:0!important; border-radius:8px!important; margin-block:0 4px!important;
+        --urlbarview-row-min-height:40px;
+        border:0!important; border-radius:13px!important; margin-block:0 4px!important;
         scroll-snap-align:start;
         color:light-dark(#111a2c,#f5f6fa)!important;
         &:not(:is([type="tip"],[type="dynamic"],[type="rich-search"],[row-label])) {
-          box-sizing:border-box; height:36px!important; min-height:36px!important; padding-block:0!important;
+          box-sizing:border-box; height:40px!important; min-height:40px!important; padding-block:0!important;
           & :is(.urlbarView-row-inner,.urlbarView-no-wrap,.urlbarView-row-body-top,.urlbarView-row-body-top-no-wrap) {
             align-items:center!important; flex-wrap:nowrap!important; min-width:0!important;
           }
           & .urlbarView-no-wrap { flex-basis:auto!important; flex-shrink:1!important; }
           &[has-url]:not([type$="tab"]) .urlbarView-no-wrap { max-width:70%!important; }
           & :is(.urlbarView-title,.urlbarView-url,.urlbarView-action,.urlbarView-title-separator) {
-            line-height:20px!important; align-self:center!important; margin-block:0!important;
+            line-height:22px!important; align-self:center!important; margin-block:0!important;
           }
           & :is(.urlbarView-title,.urlbarView-url) {
             min-width:0!important; white-space:nowrap!important; overflow:hidden!important;
@@ -7274,9 +7232,9 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
           & .urlbarView-url { flex:1 1 auto!important; color:light-dark(#60697a,#c1c6d0)!important; }
           & .urlbarView-url strong { font-weight:inherit!important; }
           & .urlbarView-row-inner { padding-inline:14px!important; }
-          & .urlbarView-row-inner { min-height:36px!important; padding-block:0!important; box-sizing:border-box; }
+          & .urlbarView-row-inner { min-height:40px!important; padding-block:0!important; box-sizing:border-box; }
         }
-        & :is(.urlbarView-title,.urlbarView-action,.urlbarView-url) { font-size:13px!important; }
+        & :is(.urlbarView-title,.urlbarView-action,.urlbarView-url) { font-size:14px!important; }
         &:hover { background:var(--ztt-muted)!important; }
         &[selected] {
           background:light-dark(#e1e2e4,#45474e)!important;
@@ -7288,33 +7246,32 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
         }
       }
       & .urlbarView-row :is(.urlbarView-favicon,.urlbarView-type-icon,.urlbarView-icon,.urlbarView-action-favicon) { display:none!important; }
-      & .urlbar-go-button, &[ztt-picking] .urlbarView { display:none!important; }
-      & .ztt-search-footer, & .ztt-sites:not([hidden]) {
-        position:relative!important; z-index:2!important; pointer-events:auto!important;
-        display:flex!important; flex:none!important; align-items:center; gap:8px; padding:8px 14px 14px; color:var(--ztt-ink);
+      & #urlbar-search-mode-indicator { padding:5px 10px!important; border-radius:999px!important; corner-shape:round!important; }
+      & #urlbar-search-mode-indicator-title { font-size:14px!important; }
+      /* Zen's first site result is the navigation target. Keep it in the
+         controller for Enter and Go, without displaying the Visit row. */
+      &[ztt-site-mode] .urlbarView-results > .urlbarView-row:nth-child(1 of .urlbarView-row),
+      & .urlbar-go-button { display:none!important; }
+      & .ztt-search-footer {
+        position:relative!important; z-index:2; display:flex!important; justify-content:flex-end;
+        flex:none; padding:8px 16px 16px; pointer-events:auto;
       }
-      & .ztt-sites:not([hidden]) { flex-wrap:wrap; max-height:38vh; overflow:auto; padding-bottom:8px; }
-      & :is(.ztt-search-footer,.ztt-sites) button:not([hidden]) {
-        display:inline-flex!important; visibility:visible!important; align-items:center; justify-content:center; gap:8px;
-        appearance:none; box-sizing:border-box; height:32px!important; min-height:32px!important; padding:0 12px!important; margin:0;
-        border-radius:999px; border:1px solid var(--ztt-muted); background:transparent;
-        color:inherit; font:500 13px system-ui; cursor:pointer; white-space:nowrap;
-        &:is(:hover,[aria-expanded=true]) { background:var(--ztt-muted); }
-        &:active { transform:scale(.97); }
-      }
-      & .ztt-site::before { content:""; width:9px; height:9px; background:var(--site); border-radius:50%; box-shadow:0 0 0 1px var(--ztt-muted); }
-      & .ztt-search-footer button.ztt-go:not([hidden]) {
-        margin-inline-start:auto!important; flex:none!important; background:light-dark(#4b4b4b,#f6f6f7)!important; color:var(--ztt-paper)!important;
-        min-width:100px!important; width:auto!important; max-width:48%; border:0!important;
-        border-radius:999px!important; font:600 14px system-ui!important; opacity:1!important;
-        & span:first-child { overflow:hidden; text-overflow:ellipsis; }
-        & span:last-child { opacity:.55; font:14px system-ui; }
-        &:enabled:hover { filter:brightness(1.15); }
-        &:disabled { cursor:default; opacity:.55!important; }
-        & span { display:inline!important; color:inherit!important; }
+      & .ztt-search-footer .ztt-go {
+        appearance:none!important; display:grid!important; place-items:center;
+        box-sizing:border-box; flex:none; width:46px!important; height:46px!important;
+        min-width:46px!important; min-height:46px!important; padding:0!important; margin:0!important;
+        border:0!important; border-radius:50%!important; corner-shape:round!important;
+        background:light-dark(#464648,#f4f4f6)!important; color:var(--ztt-paper)!important;
+        font:600 15px/1 system-ui!important; opacity:1!important; cursor:pointer;
+        &:enabled:hover { filter:brightness(1.12); }
+        &:enabled:active { scale:.96; }
+        &:disabled {
+          background:light-dark(#e9e9ec,#39393d)!important;
+          color:light-dark(#69696f,#aaaab0)!important; cursor:default;
+        }
       }
     }
-    #zen-urlbar-underlay { border-radius:32px!important; corner-shape:superellipse(1.45); }
+    #zen-urlbar-underlay { border-radius:38px!important; corner-shape:superellipse(1.6); }
     #urlbar { --ztt-address-ink:light-dark(#929292,#aaa); }
     #urlbar:is(:hover,:focus-within) { --ztt-address-ink:light-dark(#111,#f4f4f4); }
     #urlbar #urlbar-input, #urlbar #urlbar-input::placeholder {

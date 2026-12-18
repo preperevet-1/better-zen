@@ -1,6 +1,6 @@
-# Zen Tidy Tabs 0.14.90
+# Zen Tidy Tabs 0.14.91
 
-У Float Search натисни «＋ Search sites» або введи назву сайту чи скорочення без @ і натисни Tab. Введи запит і натисни Go або Enter. Zen 1.27b обробляє пошук і вибір вкладки. Попереднє автоматичне перенаправлення у закріплені вкладки вимкнено.
+У Float Search введи назву сайту чи скорочення без @ і натисни Tab. Введи запит і натисни Go або Enter. Zen 1.27b обробляє пошук і вибір вкладки. Попереднє автоматичне перенаправлення у закріплені вкладки вимкнено.
 
 ChatGPT (gpt), Perplexity (pplx), Claude (cl), Genius (gen), Pinterest (pin), YouTube (yt), Spotify (sp), LinkedIn (li), X (x), Reddit (rd), Behance (be). Наприклад, введи be, натисни Tab і введи запит для пошуку проєктів на Behance.
 

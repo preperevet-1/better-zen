@@ -110,10 +110,14 @@ console.log('Site search and multi-window cleanup passed');
   assert.equal(go.disabled,true);
   for(const mode of [null,{zenSiteSearch:'behance'}]) {
     bar.searchMode = mode;
+    bar.inputField.value = '  ';
+    bar.dispatchEvent(new Event('searchmodechanged'));
+    assert.equal(go.disabled,true);
+    go.dispatchEvent(new Event('click'));
     bar.inputField.value = 'search';
     bar.inputField.dispatchEvent(new Event('input'));
     assert.equal(go.disabled,false);
-    assert.equal(go.children[0].textContent,'Go');
+    assert.equal(go.textContent,'Go');
     go.dispatchEvent(new Event('click'));
   }
   assert.equal(calls,2);
