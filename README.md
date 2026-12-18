@@ -1,8 +1,8 @@
-# Zen Tidy Tabs 0.14.87
+# Zen Tidy Tabs 0.14.88
 
-У Split View із двома панелями потягни адресу у верхній панелі на сусідню половину й відпусти. Esc скасовує обмін. Працює для розташування поруч і одна над одною.
+У Float Search натисни «＋ Search sites» або введи назву сайту чи скорочення без @ і натисни Tab. Введи запит і натисни Go або Enter. Zen 1.27b обробляє пошук і вибір вкладки. Попереднє автоматичне перенаправлення у закріплені вкладки вимкнено.
 
-У Float Search введи @ і вибери ChatGPT, Perplexity, Claude, Genius, Pinterest, YouTube, Spotify, LinkedIn, X або Reddit. Скорочення відповідно — @gpt, @pplx, @cl, @gen, @pin, @yt, @sp, @li, @x та @rd. Наприклад, введи @genius та пробіл, потім назву пісні й Enter. Якщо сервіс є в Essentials або закріплених вкладках, запит відкриється там. Backspace на початку запиту прибирає тег.
+ChatGPT (gpt), Perplexity (pplx), Claude (cl), Genius (gen), Pinterest (pin), YouTube (yt), Spotify (sp), LinkedIn (li), X (x), Reddit (rd), Behance (be). Наприклад, введи be, натисни Tab і введи запит для пошуку проєктів на Behance.
 
 Tidy групує вільні вкладки активного простору за локальними правилами. Назви груп англійською задає список RULES у `tidy-tabs.uc.js`. Мод розпізнає тему за доменом, словами в назві вкладки та пошуковим запитом. Наприклад, пошук SpaceX і сторінки NASA потрапляють до Space, Claude і ChatGPT — до AI, а Steam, Poki та Minecraft — до Gaming. Browsers об’єднує Zen, Arc, Dia, Firefox та релізи репозиторію zen-browser на GitHub. Серед інших тем є Social Media, News, Programming, Learning, Travel, Food і Sports. Сторінки без спільної відомої теми збираються в Other, якщо їх принаймні дві. Одна така вкладка залишається вгорі.
 

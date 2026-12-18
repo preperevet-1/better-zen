@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.87
+// @version        0.14.88
 // ==/UserScript==
 (() => {
   'use strict';
@@ -72,200 +72,140 @@
       !tab.hasAttribute('zen-essential') && !tab.hasAttribute('zen-empty-tab') &&
       !tab.hasAttribute('zen-glance-tab') && !tab.group;
   }
-  const bangs = [
-    ['chatgpt','ChatGPT','#087f68','https://chatgpt.com/?q=','gpt','Ask ChatGPT'],
-    ['perplexity','Perplexity','#096c75','https://www.perplexity.ai/search?q=','pplx','Ask Perplexity'],
-    ['claude','Claude','#a84727','https://claude.ai/new?q=','cl','Ask Claude'],
-    ['genius','Genius','#ffff64','https://genius.com/search?q=','gen','Genius'],
-    ['pinterest','Pinterest','#c80022','https://www.pinterest.com/search/pins/?q=','pin','Pinterest'],
-    ['youtube','YouTube','#d90000','https://www.youtube.com/results?search_query=','yt','YouTube'],
-    ['spotify','Spotify','#1ed760','https://open.spotify.com/search/','sp','Spotify'],
-    ['linkedin','LinkedIn','#0a66c2','https://www.linkedin.com/search/results/all/?keywords=','li','LinkedIn'],
-    ['x','X','#151515','https://x.com/search?q=','x','X'],
-    ['reddit','Reddit','#c63800','https://www.reddit.com/search/?q=','rd','Reddit']
+  const siteDefinitions = [
+    ['chatgpt','ChatGPT','#087f68','https://chatgpt.com/?q=','gpt'],
+    ['perplexity','Perplexity','#096c75','https://www.perplexity.ai/search?q=','pplx'],
+    ['claude','Claude','#a84727','https://claude.ai/new?q=','cl'],
+    ['genius','Genius','#ffff64','https://genius.com/search?q=','gen'],
+    ['pinterest','Pinterest','#c80022','https://www.pinterest.com/search/pins/?q=','pin'],
+    ['youtube','YouTube','#d90000','https://www.youtube.com/results?search_query=','yt'],
+    ['spotify','Spotify','#1ed760','https://open.spotify.com/search/','sp'],
+    ['linkedin','LinkedIn','#0a66c2','https://www.linkedin.com/search/results/all/?keywords=','li'],
+    ['x','X','#151515','https://x.com/search?q=','x'],
+    ['reddit','Reddit','#c63800','https://www.reddit.com/search/?q=','rd'],
+    ['behance','Behance','#1769ff','https://www.behance.net/search/projects?search=','be']
   ];
-  function matchBangs(value) {
-    const match = /^@([a-z]*)(\s[\s\S]*)?$/i.exec(value);
-    if (!match) return [];
-    const prefix = match[1].toLowerCase();
-    return bangs.filter(([key, , , , alias]) =>
-      [key,alias].some(token => match[2] ? token === prefix : token.startsWith(prefix))
-    );
-  }
-  function bangURL(service, query) {
-    return service[3] + encodeURIComponent(query.trim());
-  }
-
-  function findBangTab(tabs,url,selected,workspace) {
-    const host = new URL(url).hostname.replace(/^www\./,'');
-    let best = null, score = -1;
-    for (const tab of tabs) {
-      const essential = tab.hasAttribute('zen-essential');
-      if ((!essential && !tab.pinned && !tab.hasAttribute('pinned')) || tab.closing || !tab.linkedBrowser ||
-          tab.hasAttribute('zia-essential-proxy') || tab.hasAttribute('zen-glance-tab')) continue;
-      const matches = [tab._zenPinnedInitialState?.entry?.url,tab.linkedBrowser.currentURI?.spec,tab.linkedBrowser.browsingContext?.currentURI?.spec].some(spec => {
-        if (!spec) return false;
-        try {
-          const {hostname,protocol} = new URL(spec);
-          return ['http:','https:'].includes(protocol) &&
-            (hostname === host || hostname === 'www.'+host ||
-             (host === 'youtube.com' && hostname === 'm.youtube.com') ||
-             (host === 'reddit.com' && hostname === 'old.reddit.com') ||
-             (host === 'x.com' && ['twitter.com','www.twitter.com'].includes(hostname)));
-        } catch { return false; }
-      });
-      if (!matches) continue;
-      const space = tab.getAttribute('zen-workspace-id');
-      const rank = (tab === selected ? 4 : 0) + (!space || space === workspace ? 2 : 0) + Number(essential);
-      if (rank > score) { best = tab; score = rank; }
+  // Zen 1.27b resolves a candidate by keyword, then looks it up by ID
+  // in the result provider. Keep both paths on the same native records.
+  function extendSites(service) {
+    const key = Symbol.for('ztt.siteSearch');
+    let shared = service[key];
+    if (!shared) {
+      shared = { match:service.match, getById:service.getById, owners:new Set() };
+      service[key] = shared;
     }
-    return best;
-  }
-
-  function submitBang(bar,url) {
-    const floating = bar.hasAttribute('zen-newtab');
-    const source = gBrowser.selectedTab;
-    const tabs = new Set([...gBrowser.tabs, ...document.querySelectorAll(
-      '.tabbrowser-tab:is([pinned],[zen-essential])'
-    )]);
-    const target = findBangTab(tabs,url,source,window.gZenWorkspaces?.activeWorkspace);
-    function navigate() {
-      if (destroyed) return;
-      if (target?.isConnected && !target.closing && target.linkedBrowser) {
-        gBrowser.selectedTab = target;
-        target.linkedBrowser.loadURI(Services.io.newURI(url), {
-          triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal()
-        });
-        target.linkedBrowser.focus();
-      } else {
-        window.openTrustedLinkIn(url,floating ? 'tab' : 'current',{
-          userContextId: source.userContextId || 0
-        });
+    const sites = siteDefinitions.map(([id,name,color,prefix,alias]) => {
+      const native = shared.getById.call(service,id === 'x' ? 'twitter' : id);
+      return native || {id,name,color,domains:[new URL(prefix).hostname.replace(/^www\./,'')],
+        keywords:[id,alias],searchUrl:prefix+'{searchTerms}'};
+    });
+    const keywords = new Map(), domains = new Map();
+    sites.forEach((site,i) => {
+      const [id,,,,alias] = siteDefinitions[i];
+      for (const word of [id,alias]) keywords.set(word,site);
+      for (const host of site.domains) domains.set(host,site);
+      if (id === 'spotify') domains.set('spotify.com',site);
+    });
+    const owner = {
+      match(typed,value) {
+        const word = typed.trim().toLowerCase();
+        const host = value.trim().toLowerCase().replace(/^(?:https?:\/\/)?(?:www\.)?/,'').replace(/\/$/,'');
+        return keywords.get(word) || domains.get(word) || domains.get(host) || shared.match.call(service,typed,value);
+      },
+      getById(id) {
+        return shared.getById.call(service,id) || sites.find(site=>site.id===id) || null;
       }
-    }
-    // Zen caches the field on dismissal. Finish as a picked result before
-    // switching tabs, keeping the destination URL out of the search field.
-    bar.value = '';
-    if (floating && bar._zenHandleUrlbarClose) {
-      bar._zenHandleUrlbarClose(true,true);
-      // Zen removes zen-newtab and reverts the input on the next task.
-      window.setTimeout(navigate,0);
-    } else {
-      bar.view.close({elementPicked:true});
-      bar.handleRevert();
-      navigate();
-    }
+    };
+    shared.owners.add(owner);
+    // The module is shared across windows. Never leave a closed window's
+    // callbacks installed when another browser window remains open.
+    Object.assign(service,owner);
+    return { sites, release() {
+      shared.owners.delete(owner);
+      const next = [...shared.owners].at(-1);
+      for (const method of ['match','getById']) {
+        if (service[method] === owner[method]) service[method] = (next || shared)[method];
+      }
+      if (!next) delete service[key];
+    }};
   }
 
-  function installBangs() {
+  function installFloatSearch() {
     const bar = window.gURLBar;
     const input = bar?.inputField;
     if (!input) return;
-    const tag = node('span','ztt-bang-tag');
-    const menu = node('div','ztt-bang-menu');
-    menu.setAttribute('role','listbox');
-    const panel = node('div','ztt-bang-panel');
-    panel.append(menu);
-    bar.querySelector('.urlbar-input-container').after(panel);
-    (input.closest('.urlbar-input-box') || input).before(tag);
-    const opts = {capture:true,signal:abort.signal};
-    let active, choices = [], index = 0;
-    function paint(el,[key,label,color]) {
-      el.textContent = label;
-      el.style.backgroundColor = color;
-      el.style.color = ['genius','spotify'].includes(key) ? '#111' : '#fff';
+    const {signal} = abort;
+    const footer = node('div','ztt-search-footer');
+    const picker = node('div','ztt-sites');
+    const toggle = node('button','ztt-site-toggle','＋  Search sites');
+    const go = node('button','ztt-go');
+    go.setAttribute('aria-label','Go');
+    go.append(node('span',null,'Go'),node('span',null,'↵'));
+    footer.append(toggle,go);
+    function expand(open) {
+      toggle.setAttribute('aria-expanded',String(open));
+      picker.hidden = !open;
+      bar.toggleAttribute('ztt-picking',open);
     }
-    function reset() {
-      active = null;
-      choices = [];
-      index = 0;
-      bar.removeAttribute('ztt-bang');
-      menu.replaceChildren();
-      tag.textContent = '';
+    function sync() {
+      go.disabled = !input.value.trim() && !bar.searchMode?.zenSiteSearch;
+      if (!bar.hasAttribute('open') || !bar.hasAttribute('breakout-extend')) expand(false);
     }
-    function select(service,query = '') {
-      reset();
-      active = service;
-      paint(tag,service);
-      bar.setAttribute('ztt-bang','active');
-      input.value = query;
-      input.setSelectionRange(query.length,query.length);
+    expand(false);
+    try {
+      const {ZenSiteSearch} = ChromeUtils.importESModule('resource:///modules/ZenSiteSearch.sys.mjs');
+      const {UrlbarShared} = ChromeUtils.importESModule('chrome://browser/content/urlbar/UrlbarShared.mjs');
+      const registry = extendSites(ZenSiteSearch);
+      signal.addEventListener('abort',registry.release,{once:true});
+      const all = [...registry.sites];
+      for (const id of ['github','hacker-news','twitch','wikipedia']) {
+        const site = ZenSiteSearch.getById(id);
+        if (site) all.push(site);
+      }
+      for (const site of all) {
+        const item = node('button','ztt-site',site.id === 'twitter' ? 'X' : site.name);
+        item.style.setProperty('--site',site.color);
+        item.addEventListener('click',event => {
+          // Avoid sending the current page URL or an autofilled suffix.
+          const query = bar.userTypedValue ?? '';
+          expand(false);
+          bar.focus();
+          bar.searchMode = {source:UrlbarShared.RESULT_SOURCE.ZEN_SITE_SEARCH,zenSiteSearch:site.id,isPreview:false};
+          bar.value = query;
+          bar.userTypedValue = query;
+          bar.startQuery({allowAutofill:false,event});
+          sync();
+        },{signal});
+        picker.append(item);
+      }
+    } catch(error) {
+      console.error('[Zen Tidy Tabs] Site search unavailable',error);
+      toggle.hidden = true;
     }
-    function highlight() {
-      Array.from(menu.children).forEach((row,i) => row.setAttribute('aria-selected',String(i === index)));
+    for (const el of [picker,footer]) {
+      el.addEventListener('mousedown',e=>e.preventDefault(),{signal});
+      bar.append(el);
     }
-    input.addEventListener('input',event => {
-      if (active) {
-        event.stopImmediatePropagation();
-        return;
-      }
-      reset();
-      if (!input.value.startsWith('@')) return;
-      event.stopImmediatePropagation();
-      bar.controller?.stopQuery?.();
-      choices = matchBangs(input.value);
-      if (choices.length && /\s/.test(input.value)) {
-        select(choices[0],input.value.replace(/^@\S+\s+/, ''));
-        return;
-      }
-      bar.setAttribute('ztt-bang','menu');
-      for (const service of choices) {
-        const row = node('div','ztt-bang-row');
-        row.setAttribute('role','option');
-        const badge = node('span','ztt-bang-tag');
-        paint(badge,service);
-        row.append(badge,node('span','',service[5]));
-        row.onmousedown = e => {
-          if (e.button !== 0) return;
-          e.preventDefault();
-          select(service);
-        };
-        menu.append(row);
-      }
-      menu.scrollTop = 0;
-      highlight();
-    },opts);
-    window.addEventListener('keydown',event => {
-      if (event.target !== input || event.isComposing || !bar.hasAttribute('ztt-bang')) return;
-      const key = event.key;
-      if (key === 'Escape' || (active && key === 'Backspace' && !input.selectionEnd)) {
-        reset();
-        input.value = '';
-        input.dispatchEvent(new InputEvent('input',{bubbles:true}));
-      } else if (!active && !choices.length) {
-        if (!['Enter','ArrowUp','ArrowDown','Tab'].includes(key)) return;
-      } else if (!active && ['ArrowDown','ArrowUp'].includes(key)) {
-        index = (index + (key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length;
-        highlight();
-        menu.children[index]?.scrollIntoView({block:'nearest'});
-      } else if (!active && ['Enter','Tab',' '].includes(key)) {
-        select(choices[index]);
-      } else if (active && key === 'Enter') {
-        if (input.value.trim()) {
-          const url = bangURL(active,input.value);
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          reset();
-          submitBang(bar,url);
-          return;
-        }
-      } else if (!active || !['ArrowUp','ArrowDown','Tab'].includes(key)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    },opts);
-    input.addEventListener('blur',() => {
-      if (bar.hasAttribute('ztt-bang')) {
-        reset();
-        bar.handleRevert?.();
-      }
-    },opts);
-    abort.signal.addEventListener('abort',() => {
-      reset(); tag.remove(); panel.remove();
+    toggle.addEventListener('click',()=>expand(picker.hidden),{signal});
+    go.addEventListener('click',event=>{ expand(false); bar.handleCommand(event); },{signal});
+    input.addEventListener('input',()=>{ expand(false); sync(); },{signal});
+    input.addEventListener('keydown',e=>{
+      if (picker.hidden) return;
+      expand(false);
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); }
+    },{capture:true,signal});
+    const watch = new MutationObserver(sync);
+    watch.observe(bar,{attributes:true,attributeFilter:['open','breakout-extend','searchmode','usertyping','pageproxystate']});
+    input.addEventListener('keyup',sync,{signal});
+    bar.addEventListener('searchmodechanged',sync,{signal});
+    sync();
+    signal.addEventListener('abort',()=>{
+      watch.disconnect(); expand(false); footer.remove(); picker.remove();
     },{once:true});
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { classify, groupTabs, eligible, RULES, matchBangs, bangURL, findBangTab }; return;
+    module.exports = { classify, groupTabs, eligible, RULES, extendSites }; return;
   }
   if (location.href !== 'chrome://browser/content/browser.xhtml') return;
   window.ZenTidyTabs?.destroy();
@@ -7282,24 +7222,49 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       list-style-image:url("chrome://browser/skin/zen-icons/search-glass.svg")!important;
       -moz-context-properties:fill; fill:currentColor; opacity:.65; }
     #urlbar:not([breakout-extend]) #urlbar-input { text-indent:2px!important; }
-    :root #urlbar[ztt-bang="active"] #identity-box > #identity-icon-box,
-    #urlbar[ztt-bang="active"] :is(#identity-box, #urlbar-searchmode-switcher, .urlbar-searchmode-switcher) {
-      display:none!important;
+    #urlbar :is(.ztt-search-footer,.ztt-sites) { display:none; }
+    #urlbar[breakout-extend][zen-floating-urlbar="true"] {
+      --ztt-paper:light-dark(#fff,#222224);
+      --ztt-ink:light-dark(#232427,#f6f6f7);
+      --ztt-muted:color-mix(in srgb,var(--ztt-ink) 10%,transparent);
+      &, & .urlbar-background { border-radius:24px!important; corner-shape:squircle; }
+      & .urlbar-background {
+        background:var(--ztt-paper)!important;
+        outline:1px solid var(--ztt-muted)!important;
+        box-shadow:0 2px 5px #0000000a,0 12px 38px #00000010!important;
+      }
+      & .urlbar-input-container { padding-inline:16px!important; }
+      & #urlbar-input { font:500 16px/1.4 system-ui!important; color:var(--ztt-ink)!important; }
+      & .urlbarView-row { border-radius:10px!important; corner-shape:squircle; margin-block:2px!important; }
+      & .urlbarView-row:is([selected],:hover) { background:var(--ztt-muted)!important; }
+      & .urlbarView-row-inner { border-radius:inherit!important; }
+      & .urlbarView-results { max-height:46vh; overflow-y:auto; scrollbar-width:thin; }
+      & .urlbar-go-button, &[ztt-picking] .urlbarView { display:none!important; }
+      & .ztt-search-footer, & .ztt-sites:not([hidden]) {
+        display:flex; align-items:center; gap:8px; padding:8px 14px 14px; color:var(--ztt-ink);
+      }
+      & .ztt-sites:not([hidden]) { flex-wrap:wrap; max-height:38vh; overflow:auto; padding-bottom:8px; }
+      & :is(.ztt-search-footer,.ztt-sites) button:not([hidden]) {
+        display:inline-flex; align-items:center; justify-content:center; gap:8px;
+        appearance:none; box-sizing:border-box; height:34px; padding:0 12px; margin:0;
+        border-radius:999px; border:1px solid var(--ztt-muted); background:transparent;
+        color:inherit; font:500 13px system-ui; cursor:pointer; white-space:nowrap;
+        &:is(:hover,[aria-expanded=true]) { background:var(--ztt-muted); }
+        &:active { transform:scale(.97); }
+      }
+      & .ztt-site::before { content:""; width:9px; height:9px; background:var(--site); border-radius:50%; box-shadow:0 0 0 1px var(--ztt-muted); }
+      & .ztt-search-footer button.ztt-go:not([hidden]) {
+        margin-inline-start:auto; background:light-dark(#39393b,#f6f6f7); color:var(--ztt-paper);
+        width:102px; border:0; font-weight:600;
+        & span:last-child { opacity:.6; font-size:16px; }
+        &:enabled:hover { filter:brightness(1.15); }
+        &:disabled { width:34px; background:var(--ztt-muted); color:var(--ztt-ink); cursor:default; }
+        &:disabled span { display:none; }
+        &:disabled::before { content:"↑"; font:18px system-ui; opacity:.45; }
+        @media (prefers-reduced-motion:no-preference) { transition:width 180ms ease-out,background-color 160ms,transform 100ms; }
+      }
     }
-    #urlbar .urlbarView-row :is(.urlbarView-favicon,.urlbarView-type-icon,.urlbarView-icon),
-    #urlbar[ztt-bang] .urlbarView, #urlbar:not([ztt-bang="active"]) .urlbar-input-container .ztt-bang-tag,
-    #urlbar .ztt-bang-panel:has(> .ztt-bang-menu:empty) { display:none!important; }
-    #urlbar .ztt-bang-panel {
-      position:relative; margin:0 10px; padding:10px 0;
-      border-top:1px solid color-mix(in srgb,currentColor 10%,transparent);
-    }
-    #urlbar .ztt-bang-menu { --ztt-bang-row-height:41px;
-      position:relative; box-sizing:content-box; max-height:min(50vh, calc(5 * var(--ztt-bang-row-height)));
-      overflow-y:auto; overscroll-behavior:contain; }
-    #urlbar .ztt-bang-row { box-sizing:border-box; height:var(--ztt-bang-row-height); display:flex; align-items:center; gap:10px; padding:8px 12px; border-radius:10px; }
-    #urlbar .ztt-bang-row:is(:hover,[aria-selected="true"]) { background:color-mix(in srgb,currentColor 8%,transparent); }
-    #urlbar .ztt-bang-tag { display:inline-flex; align-self:center; flex:none; padding:3px 9px; border-radius:10px; font:600 14px/19px system-ui; }
-    #urlbar .urlbar-input-container .ztt-bang-tag { margin-inline-end:8px; }
+    #zen-urlbar-underlay { border-radius:24px!important; corner-shape:squircle; }
     #urlbar { --ztt-address-ink:light-dark(#929292,#aaa); }
     #urlbar:is(:hover,:focus-within) { --ztt-address-ink:light-dark(#111,#f4f4f4); }
     #urlbar #urlbar-input, #urlbar #urlbar-input::placeholder {
@@ -8373,131 +8338,6 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       if (ui.elementAnimate === animateGlance) ui.elementAnimate = animate;
     }, {once:true});
   }
-  function installSplitDrag() {
-    const opts = { capture:true, signal:abort.signal };
-    let pending = false;
-    window.addEventListener('pointerdown', down => {
-      if (pending || down.button !== 0 || !down.isPrimary || down.ctrlKey) return;
-      const bar = down.target.closest?.('.zen-browser-toolbar[split]:not([developer])');
-      if (!bar || down.target.closest('toolbarbutton:not(.zen-browser-toolbar-url), button, input:not([readonly])')) return;
-      const pane = bar.closest('.browserSidebarContainer[zen-split]');
-      const zen = window.gZenViewSplitter;
-      if (!pane || !zen?.splitViewActive || !zen.moveSplitPane || zen.rearrangeViewEnabled) return;
-      const node = zen.getSplitNodeFromTab?.(gBrowser.getTabForBrowser(pane.querySelector('browser')));
-      const pair = node?.parent?.children;
-      if (pair?.length !== 2 || node.parent.parent) return;
-      const delta = pair[0] === node ? 1 : -1;
-      const sibling = pair[delta === 1 ? 1 : 0];
-      const other = sibling.tab?.linkedBrowser?.closest('.browserSidebarContainer[zen-split]');
-      if (!other) return;
-      const rect = el => el.getBoundingClientRect();
-      const a = rect(pane), b = rect(other);
-      const horizontal = Math.abs(a.x-b.x) > Math.abs(a.y-b.y);
-      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      const session = new AbortController();
-      const listen = (type, fn) => window.addEventListener(type, fn, { capture:true, signal:session.signal });
-      let backdrop, shade;
-      let active = false, swap = false, lastX = down.clientX, timer;
-      pending = true;
-      const saved = [];
-      function set(el, key, value) {
-        if (!saved.some(s => s.el === el && s.key === key)) {
-          saved.push({ el, key, value:el.style.getPropertyValue(key), priority:el.style.getPropertyPriority(key) });
-        }
-        el.style.setProperty(key, value, 'important');
-      }
-      function restore() {
-        backdrop?.remove();
-        clearTimeout(timer);
-        for (const {el,key,value,priority} of saved.splice(0)) el.style.setProperty(key,value,priority);
-        pending = false;
-        abort.signal.removeEventListener('abort', cancel);
-      }
-      // Preview using transforms only. Zen owns pane sizes and the layout tree.
-      function map(from, to) {
-        return `translate(${to.x-from.x}px,${to.y-from.y}px) scale(${to.width/from.width},${to.height/from.height})`;
-      }
-      function move(e) {
-        if (e.pointerId !== down.pointerId) return;
-        if (!(e.buttons & 1)) return cancel();
-        const dx = e.clientX-down.clientX, dy = e.clientY-down.clientY;
-        if (!active) {
-          if (Math.hypot(dx,dy) < 6) return;
-          try { bar.setPointerCapture(e.pointerId); } catch { return cancel(); }
-          active = true;
-          for (const el of [pane,other]) {
-            set(el,'transform-origin','0 0');
-            set(el,'transition',reduced ? 'none' : 'transform 240ms cubic-bezier(.2,.85,.25,1)');
-          }
-          backdrop = document.createElementNS('http://www.w3.org/1999/xhtml','div');
-          backdrop.style.cssText = 'position:absolute;pointer-events:none;border-radius:12px;background:linear-gradient(125deg,#8883,#eee2);backdrop-filter:blur(22px)';
-          pane.before(backdrop);
-          const host = rect(backdrop.offsetParent || pane.parentElement);
-          shade = r => {
-            Object.assign(backdrop.style,{left:r.x-host.x+'px',top:r.y-host.y+'px',width:r.width+'px',height:r.height+'px'});
-          };
-          shade(a);
-          set(pane,'z-index','100');
-          set(pane,'box-shadow','0 18px 48px #0004');
-          set(pane,'border-radius','14px');
-          set(pane,'overflow','hidden');
-          set(bar,'cursor','grabbing');
-          set(pane,'transition',reduced ? 'none' : 'scale 190ms ease-out, rotate 140ms ease-out');
-          set(pane,'scale','.65');
-        }
-        e.preventDefault();
-        const tilt = reduced ? 0 : Math.max(-4, Math.min(4,(e.clientX-lastX)*.18));
-        lastX = e.clientX;
-        set(pane,'translate',`${dx+.35*(down.clientX-a.x)}px ${dy+.35*(down.clientY-a.y)}px`);
-        set(pane,'rotate',tilt+'deg');
-        clearTimeout(timer);
-        timer = setTimeout(() => set(pane,'rotate','0deg'),90);
-        const distance = horizontal ? (e.clientX-b.x-b.width/2)*Math.sign(b.x-a.x)+b.width/2
-                                    : (e.clientY-b.y-b.height/2)*Math.sign(b.y-a.y)+b.height/2;
-        if (Math.abs(distance) > 8 && swap !== (distance > 0)) {
-          swap = distance > 0;
-          shade(swap ? b : a);
-          set(other,'transform',swap ? map(b,a) : 'none');
-        }
-      }
-      function finish(commit) {
-        if (session.signal.aborted) return;
-        session.abort();
-        if (!active) return restore();
-        if (bar.hasPointerCapture(down.pointerId)) bar.releasePointerCapture(down.pointerId);
-        // Suppress only the click generated by this drag.
-        const block = e => { e.preventDefault(); e.stopImmediatePropagation(); };
-        window.addEventListener('click',block,{...opts,once:true});
-        setTimeout(() => window.removeEventListener('click',block,true),0);
-        const before = [rect(pane),rect(other)];
-        restore();
-        if (commit && swap && pane.isConnected && other.isConnected &&
-            zen.splitViewActive && node.parent?.children?.[delta === 1 ? 1 : 0] === sibling) {
-          zen.moveSplitPane(pane,delta);
-        }
-        if (reduced || abort.signal.aborted) return;
-        [pane,other].forEach((el,i) => {
-          const end = rect(el);
-          if (!end.width || !end.height) return;
-          el.animate([{transformOrigin:'0 0',transform:map(end,before[i])},
-                      {transformOrigin:'0 0',transform:'none'}],
-                     {duration:310,easing:'cubic-bezier(.2,.85,.28,1.08)'});
-        });
-      }
-      function cancel() { finish(false); }
-      abort.signal.addEventListener('abort',cancel,{once:true});
-      listen('pointermove',move);
-      listen('pointerup',e => { if (e.pointerId === down.pointerId) finish(true); });
-      listen('pointercancel',cancel);
-      listen('lostpointercapture',cancel);
-      listen('blur',e => { if (e.target === window) cancel(); });
-      listen('resize',cancel);
-      listen('TabClose',cancel);
-      listen('keydown',e => { if (e.key === 'Escape') { if (active) e.preventDefault(); cancel(); } });
-      listen('dragstart',e => { e.preventDefault(); e.stopImmediatePropagation(); });
-    },opts);
-  }
-
   function init() {
     if (destroyed) return;
     if (!window.gBrowser || !window.gZenWorkspaces) { startupTimer = setTimeout(init, 250); return; }
@@ -8506,7 +8346,6 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     Services.prefs.setBoolPref('zen.splitView.enable-drag-over-split',false);
     Services.prefs.setBoolPref('zen.pinned-tab-manager.restore-pinned-tabs-to-pinned-url',true);
     gBrowser.tabContainer.tabDragAndDrop._clearDragOverSplit?.();
-    installSplitDrag();
     installModSettings();
     const folderPreview = document.getElementById('zen-folder-tabs-popup');
     if (folderPreview) {
@@ -8557,7 +8396,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
         if (folderPreview.openPopup === openBesideFolder) delete folderPreview.openPopup;
       }, {once:true});
     }
-    installBangs();
+    installFloatSearch();
     installGlanceToolbar();
     installGlanceMotion();
     installPlaybackIndicators();

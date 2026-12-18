@@ -62,121 +62,28 @@ for (const [url,title,topic] of [
  ['https://github.com/example/repo','','Programming']
 ]) assert.equal(classify({url,title}),topic);
 
-const { matchBangs, bangURL } = require('./tidy-tabs.uc.js');
-assert.deepEqual(matchBangs('@').map(([key]) => key), ['chatgpt','perplexity','claude','genius','pinterest','youtube','spotify','linkedin','x','reddit']);
-assert.equal(matchBangs('@google').length, 0);
-assert.equal(matchBangs('mail@genius').length, 0);
-assert.equal(matchBangs('@GENIUS song')[0][0], 'genius');
-assert.equal(matchBangs('@p').length, 2);
-for (const service of matchBangs('@')) {
-  const url = new URL(bangURL(service,'  пісня & C++ #1  '));
-  const param = {youtube:'search_query',linkedin:'keywords'}[service[0]] || 'q';
-  const query = service[0] === 'spotify' ? decodeURIComponent(url.pathname.slice('/search/'.length)) : url.searchParams.get(param);
-  assert.equal(query, 'пісня & C++ #1');
-}
-console.log('Bang tests passed');
-for (const [alias,key,caption] of [
-  ['gpt','chatgpt','Ask ChatGPT'], ['pplx','perplexity','Ask Perplexity'],
-  ['cl','claude','Ask Claude'], ['gen','genius','Genius'],
-  ['pin','pinterest','Pinterest'], ['yt','youtube','YouTube'],
-  ['sp','spotify','Spotify'], ['li','linkedin','LinkedIn'],
-  ['x','x','X'], ['rd','reddit','Reddit']
-]) {
-  const full = matchBangs('@'+key+' query');
-  assert.equal(full.length,1);
-  assert.equal(full[0][5],caption);
-  assert.deepEqual(matchBangs('@'+alias),full);
-  assert.deepEqual(matchBangs('@'+alias.toUpperCase()+' запит'),full);
-}
-console.log('Shortcut and caption tests passed');
-
-const {findBangTab} = require('./tidy-tabs.uc.js');
-function fakePin(spec,essential=false) {
-  return { pinned:!essential, linkedBrowser:{currentURI:{spec}},
-    hasAttribute:key=>essential && key==='zen-essential', getAttribute:()=>null };
-}
-for (const service of matchBangs('@')) {
-  const url = bangURL(service,'test');
-  const pin = fakePin(new URL(url).origin+'/old');
-  const essential = fakePin(url,true);
-  assert.equal(findBangTab([pin],url),pin);
-  assert.equal(findBangTab([pin,essential],url),essential);
-  assert.equal(findBangTab([pin,essential],url,pin),pin);
-  assert.equal(findBangTab([{...pin,pinned:false},{...essential,closing:true}],url),null);
-  assert.equal(findBangTab([fakePin('https://'+new URL(url).hostname+'.example.org')],url),null);
-  pin._zenPinnedInitialState = {entry:{url}};
-  pin.linkedBrowser.currentURI.spec = 'about:blank';
-  assert.equal(findBangTab([pin],url),pin);
-}
-console.log('Pinned and Essential routing tests passed');
-const perplexityURL = 'https://www.perplexity.ai/search?q=research';
-const restoredPin = fakePin('https://perplexity.ai/');
-restoredPin.pinned = false;
-restoredPin.hasAttribute = key => key === 'pinned';
-assert.equal(findBangTab([restoredPin],perplexityURL),restoredPin);
-const pendingPin = fakePin('about:blank');
-pendingPin.linkedBrowser.browsingContext = {currentURI:{spec:'https://perplexity.ai/'}};
-assert.equal(findBangTab([pendingPin],perplexityURL),pendingPin);
-
-// Simulate Zen's deferred new-tab dismissal with a sidebar-only pin.
-const script = require('node:fs').readFileSync(__dirname+'/tidy-tabs.uc.js','utf8');
-const submit = script.slice(script.indexOf('  function submitBang('),script.indexOf('  function installBangs('));
-const calls = [];
-const mockBrowser = {tabs:[],selectedTab:{}};
-const bar = {
-  value:'research',hasAttribute:key=>key==='zen-newtab',
-  _zenHandleUrlbarClose(switched,picked) {
-    assert.equal(this.value,'');
-    assert.ok(switched && picked);
-    calls.push('close');
-  }
+const {extendSites} = require('./tidy-tabs.uc.js');
+const twitter = {id:'twitter',domains:['x.com','twitter.com'],keywords:['tw'],searchUrl:'https://x.com/search?q={searchTerms}'};
+const service = {
+  getById:id=>id==='twitter'?twitter:null,
+  match:word=>word==='gh'?'github':null
 };
-restoredPin.isConnected = true;
-restoredPin.linkedBrowser.loadURI = uri=>calls.push(uri);
-restoredPin.linkedBrowser.focus = ()=>calls.push('focus');
-require('node:vm').runInNewContext(submit+';submitBang(bar,url)',{
-  bar,url:perplexityURL,gBrowser:mockBrowser,findBangTab,destroyed:false,
-  document:{querySelectorAll:()=>[restoredPin]},
-  window:{setTimeout:fn=>fn(),openTrustedLinkIn:()=>assert.fail('unexpected new tab')},
-  Services:{io:{newURI:url=>url},scriptSecurityManager:{getSystemPrincipal:()=>null}}
-});
-assert.equal(mockBrowser.selectedTab,restoredPin);
-assert.deepEqual(calls,['close',perplexityURL,'focus']);
-console.log('Float Search and sidebar pin regression passed');
-
-// Exercise the actual gesture listeners without a privileged Firefox window.
-{
-  const source = require('node:fs').readFileSync(__dirname + '/tidy-tabs.uc.js','utf8');
-  const install = source.slice(source.indexOf('  function installSplitDrag()'),source.indexOf('  function init()'));
-  for (const [vertical,reverse,end] of [[false,false,'drop'],[false,true,'drop'],[true,false,'drop'],[true,true,'escape'],[false,false,'return'],[false,false,'click']]) {
-    const win = new EventTarget(), abort = new AbortController();
-    const moves = [];
-    const pane = i => ({
-      isConnected:true, before(){}, querySelector(){return this}, animate(){},
-      getBoundingClientRect:()=>({x:vertical?0:i*500,y:vertical?i*500:0,width:500,height:500}),
-      style:{getPropertyValue(){return ''},getPropertyPriority(){return ''},setProperty(k,v){this[k]=v}}
-    });
-    const panes = [pane(0),pane(1)], index = Number(reverse);
-    const parent = {children:panes.map(p=>({tab:{linkedBrowser:{closest:()=>p}}}))};
-    parent.children.forEach(n=>n.parent=parent);
-    win.matchMedia = ()=>({matches:false});
-    win.gZenViewSplitter = {splitViewActive:true,getSplitNodeFromTab:()=>parent.children[index],moveSplitPane:(p,d)=>moves.push(d)};
-    const bar = {closest:()=>panes[index],setPointerCapture(){},hasPointerCapture:()=>false,style:panes[index].style};
-    win.closest = selector=>selector.startsWith('.zen-browser-toolbar') ? bar : null;
-    const doc = {createElementNS:()=>({offsetParent:panes[0],style:{},remove(){}})};
-    new Function('window','document','abort','gBrowser',install+';installSplitDrag()')(win,doc,abort,{getTabForBrowser:p=>p});
-    function send(type,i) {
-      win.dispatchEvent(Object.assign(new Event(type), {button:0,buttons:1,isPrimary:true,pointerId:1,key:'Escape',
-        clientX:vertical?100:100+i*500,clientY:vertical?10+i*500:10}));
-    }
-    send('pointerdown',index);
-    if(end!=='click') send('pointermove',1-index);
-    if(end==='return') send('pointermove',index);
-    if(end==='escape') send('keydown',index);
-    send('pointerup',1-index);
-    assert.deepEqual(moves,end==='drop'?[reverse?-1:1]:[]);
-    for(const p of panes) assert.ok(!p.style.transform && !p.style.scale && !p.style.translate);
-    abort.abort();
-  }
-  console.log('Split pane gesture tests passed');
+const original = {...service};
+const first = extendSites(service), second = extendSites(service);
+first.release();
+assert.equal(service.match('gh','github.com'),'github');
+assert.equal(service.match('x','x'),twitter);
+assert.equal(service.match('@gen','@gen'),null);
+assert.equal(service.match('test@genius.com','test@genius.com'),null);
+const names = ['chatgpt','perplexity','claude','genius','pinterest','youtube','spotify','linkedin','x','reddit','behance'];
+const aliases = 'gpt pplx cl gen pin yt sp li x rd be'.split(' ');
+for (const [i,name] of names.entries()) {
+  const site = service.match(name,name);
+  assert.ok(site?.searchUrl.includes('{searchTerms}'),name);
+  assert.equal(service.match(aliases[i].toUpperCase(),''),site);
+  assert.equal(service.getById(site.id),site);
+  assert.equal(service.match('','https://www.'+site.domains[0]+'/'),site);
 }
+second.release();
+assert.deepEqual(service,original);
+console.log('Site search and multi-window cleanup passed');
