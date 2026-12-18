@@ -87,9 +87,36 @@ for (const [i,name] of names.entries()) {
 second.release();
 assert.deepEqual(service,original);
 console.log('Site search and multi-window cleanup passed');
-const {actionLabel} = require('./tidy-tabs.uc.js');
-const google = {payload:{engine:'Google'}};
-assert.equal(actionLabel(null,null,google),'Google');
-assert.equal(actionLabel(null,null,{payload:{url:'https://example.org'}}),'Go');
-assert.equal(actionLabel({id:'behance',name:'Behance'},null,google),'Behance');
-assert.equal(actionLabel(null,{engineName:'Bing'},google),'Bing');
+
+// Verify the footer action separately from Zen's result rendering.
+{
+  const script = require('node:fs').readFileSync(__dirname+'/tidy-tabs.uc.js','utf8');
+  const code = script.slice(script.indexOf('  function installFloatSearch()'),script.indexOf('  if (typeof module'));
+  function node(tag,cls,textContent) {
+    return Object.assign(new EventTarget(),{cls,textContent,children:[],
+      append(...els){ this.children.push(...els); },setAttribute(){},removeAttribute(){},
+      toggleAttribute(){},hasAttribute(){return true},remove(){},style:{setProperty(){}}});
+  }
+  const bar = node(), abort = new AbortController();
+  bar.inputField = node();
+  bar.inputField.value = '';
+  let calls = 0;
+  bar.handleCommand = ()=>calls++;
+  const chrome = {importESModule:()=>({ZenSiteSearch:service})};
+  class Observer { observe(){} disconnect(){} }
+  new Function('window','abort','node','ChromeUtils','extendSites','MutationObserver',
+    code+';installFloatSearch()')({gURLBar:bar},abort,node,chrome,extendSites,Observer);
+  const go = bar.children.find(el=>el.cls==='ztt-search-footer').children.at(-1);
+  assert.equal(go.disabled,true);
+  for(const mode of [null,{zenSiteSearch:'behance'}]) {
+    bar.searchMode = mode;
+    bar.inputField.value = 'search';
+    bar.inputField.dispatchEvent(new Event('input'));
+    assert.equal(go.disabled,false);
+    assert.equal(go.children[0].textContent,'Go');
+    go.dispatchEvent(new Event('click'));
+  }
+  assert.equal(calls,2);
+  abort.abort();
+  console.log('Go action passed');
+}
