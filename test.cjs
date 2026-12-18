@@ -87,3 +87,9 @@ for (const [i,name] of names.entries()) {
 second.release();
 assert.deepEqual(service,original);
 console.log('Site search and multi-window cleanup passed');
+const {actionLabel} = require('./tidy-tabs.uc.js');
+const google = {payload:{engine:'Google'}};
+assert.equal(actionLabel(null,null,google),'Google');
+assert.equal(actionLabel(null,null,{payload:{url:'https://example.org'}}),'Go');
+assert.equal(actionLabel({id:'behance',name:'Behance'},null,google),'Behance');
+assert.equal(actionLabel(null,{engineName:'Bing'},google),'Bing');
