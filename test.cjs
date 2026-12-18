@@ -143,3 +143,40 @@ require('node:vm').runInNewContext(submit+';submitBang(bar,url)',{
 assert.equal(mockBrowser.selectedTab,restoredPin);
 assert.deepEqual(calls,['close',perplexityURL,'focus']);
 console.log('Float Search and sidebar pin regression passed');
+
+// Exercise the actual gesture listeners without a privileged Firefox window.
+{
+  const source = require('node:fs').readFileSync(__dirname + '/tidy-tabs.uc.js','utf8');
+  const install = source.slice(source.indexOf('  function installSplitDrag()'),source.indexOf('  function init()'));
+  for (const [vertical,reverse,end] of [[false,false,'drop'],[false,true,'drop'],[true,false,'drop'],[true,true,'escape'],[false,false,'return'],[false,false,'click']]) {
+    const win = new EventTarget(), abort = new AbortController();
+    const moves = [];
+    const pane = i => ({
+      isConnected:true, before(){}, querySelector(){return this}, animate(){},
+      getBoundingClientRect:()=>({x:vertical?0:i*500,y:vertical?i*500:0,width:500,height:500}),
+      style:{getPropertyValue(){return ''},getPropertyPriority(){return ''},setProperty(k,v){this[k]=v}}
+    });
+    const panes = [pane(0),pane(1)], index = Number(reverse);
+    const parent = {children:panes.map(p=>({tab:{linkedBrowser:{closest:()=>p}}}))};
+    parent.children.forEach(n=>n.parent=parent);
+    win.matchMedia = ()=>({matches:false});
+    win.gZenViewSplitter = {splitViewActive:true,getSplitNodeFromTab:()=>parent.children[index],moveSplitPane:(p,d)=>moves.push(d)};
+    const bar = {closest:()=>panes[index],setPointerCapture(){},hasPointerCapture:()=>false,style:panes[index].style};
+    win.closest = selector=>selector.startsWith('.zen-browser-toolbar') ? bar : null;
+    const doc = {createElementNS:()=>({offsetParent:panes[0],style:{},remove(){}})};
+    new Function('window','document','abort','gBrowser',install+';installSplitDrag()')(win,doc,abort,{getTabForBrowser:p=>p});
+    function send(type,i) {
+      win.dispatchEvent(Object.assign(new Event(type), {button:0,buttons:1,isPrimary:true,pointerId:1,key:'Escape',
+        clientX:vertical?100:100+i*500,clientY:vertical?10+i*500:10}));
+    }
+    send('pointerdown',index);
+    if(end!=='click') send('pointermove',1-index);
+    if(end==='return') send('pointermove',index);
+    if(end==='escape') send('keydown',index);
+    send('pointerup',1-index);
+    assert.deepEqual(moves,end==='drop'?[reverse?-1:1]:[]);
+    for(const p of panes) assert.ok(!p.style.transform && !p.style.scale && !p.style.translate);
+    abort.abort();
+  }
+  console.log('Split pane gesture tests passed');
+}

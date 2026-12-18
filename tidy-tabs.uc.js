@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.86
+// @version        0.14.87
 // ==/UserScript==
 (() => {
   'use strict';
@@ -8373,6 +8373,131 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       if (ui.elementAnimate === animateGlance) ui.elementAnimate = animate;
     }, {once:true});
   }
+  function installSplitDrag() {
+    const opts = { capture:true, signal:abort.signal };
+    let pending = false;
+    window.addEventListener('pointerdown', down => {
+      if (pending || down.button !== 0 || !down.isPrimary || down.ctrlKey) return;
+      const bar = down.target.closest?.('.zen-browser-toolbar[split]:not([developer])');
+      if (!bar || down.target.closest('toolbarbutton:not(.zen-browser-toolbar-url), button, input:not([readonly])')) return;
+      const pane = bar.closest('.browserSidebarContainer[zen-split]');
+      const zen = window.gZenViewSplitter;
+      if (!pane || !zen?.splitViewActive || !zen.moveSplitPane || zen.rearrangeViewEnabled) return;
+      const node = zen.getSplitNodeFromTab?.(gBrowser.getTabForBrowser(pane.querySelector('browser')));
+      const pair = node?.parent?.children;
+      if (pair?.length !== 2 || node.parent.parent) return;
+      const delta = pair[0] === node ? 1 : -1;
+      const sibling = pair[delta === 1 ? 1 : 0];
+      const other = sibling.tab?.linkedBrowser?.closest('.browserSidebarContainer[zen-split]');
+      if (!other) return;
+      const rect = el => el.getBoundingClientRect();
+      const a = rect(pane), b = rect(other);
+      const horizontal = Math.abs(a.x-b.x) > Math.abs(a.y-b.y);
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const session = new AbortController();
+      const listen = (type, fn) => window.addEventListener(type, fn, { capture:true, signal:session.signal });
+      let backdrop, shade;
+      let active = false, swap = false, lastX = down.clientX, timer;
+      pending = true;
+      const saved = [];
+      function set(el, key, value) {
+        if (!saved.some(s => s.el === el && s.key === key)) {
+          saved.push({ el, key, value:el.style.getPropertyValue(key), priority:el.style.getPropertyPriority(key) });
+        }
+        el.style.setProperty(key, value, 'important');
+      }
+      function restore() {
+        backdrop?.remove();
+        clearTimeout(timer);
+        for (const {el,key,value,priority} of saved.splice(0)) el.style.setProperty(key,value,priority);
+        pending = false;
+        abort.signal.removeEventListener('abort', cancel);
+      }
+      // Preview using transforms only. Zen owns pane sizes and the layout tree.
+      function map(from, to) {
+        return `translate(${to.x-from.x}px,${to.y-from.y}px) scale(${to.width/from.width},${to.height/from.height})`;
+      }
+      function move(e) {
+        if (e.pointerId !== down.pointerId) return;
+        if (!(e.buttons & 1)) return cancel();
+        const dx = e.clientX-down.clientX, dy = e.clientY-down.clientY;
+        if (!active) {
+          if (Math.hypot(dx,dy) < 6) return;
+          try { bar.setPointerCapture(e.pointerId); } catch { return cancel(); }
+          active = true;
+          for (const el of [pane,other]) {
+            set(el,'transform-origin','0 0');
+            set(el,'transition',reduced ? 'none' : 'transform 240ms cubic-bezier(.2,.85,.25,1)');
+          }
+          backdrop = document.createElementNS('http://www.w3.org/1999/xhtml','div');
+          backdrop.style.cssText = 'position:absolute;pointer-events:none;border-radius:12px;background:linear-gradient(125deg,#8883,#eee2);backdrop-filter:blur(22px)';
+          pane.before(backdrop);
+          const host = rect(backdrop.offsetParent || pane.parentElement);
+          shade = r => {
+            Object.assign(backdrop.style,{left:r.x-host.x+'px',top:r.y-host.y+'px',width:r.width+'px',height:r.height+'px'});
+          };
+          shade(a);
+          set(pane,'z-index','100');
+          set(pane,'box-shadow','0 18px 48px #0004');
+          set(pane,'border-radius','14px');
+          set(pane,'overflow','hidden');
+          set(bar,'cursor','grabbing');
+          set(pane,'transition',reduced ? 'none' : 'scale 190ms ease-out, rotate 140ms ease-out');
+          set(pane,'scale','.65');
+        }
+        e.preventDefault();
+        const tilt = reduced ? 0 : Math.max(-4, Math.min(4,(e.clientX-lastX)*.18));
+        lastX = e.clientX;
+        set(pane,'translate',`${dx+.35*(down.clientX-a.x)}px ${dy+.35*(down.clientY-a.y)}px`);
+        set(pane,'rotate',tilt+'deg');
+        clearTimeout(timer);
+        timer = setTimeout(() => set(pane,'rotate','0deg'),90);
+        const distance = horizontal ? (e.clientX-b.x-b.width/2)*Math.sign(b.x-a.x)+b.width/2
+                                    : (e.clientY-b.y-b.height/2)*Math.sign(b.y-a.y)+b.height/2;
+        if (Math.abs(distance) > 8 && swap !== (distance > 0)) {
+          swap = distance > 0;
+          shade(swap ? b : a);
+          set(other,'transform',swap ? map(b,a) : 'none');
+        }
+      }
+      function finish(commit) {
+        if (session.signal.aborted) return;
+        session.abort();
+        if (!active) return restore();
+        if (bar.hasPointerCapture(down.pointerId)) bar.releasePointerCapture(down.pointerId);
+        // Suppress only the click generated by this drag.
+        const block = e => { e.preventDefault(); e.stopImmediatePropagation(); };
+        window.addEventListener('click',block,{...opts,once:true});
+        setTimeout(() => window.removeEventListener('click',block,true),0);
+        const before = [rect(pane),rect(other)];
+        restore();
+        if (commit && swap && pane.isConnected && other.isConnected &&
+            zen.splitViewActive && node.parent?.children?.[delta === 1 ? 1 : 0] === sibling) {
+          zen.moveSplitPane(pane,delta);
+        }
+        if (reduced || abort.signal.aborted) return;
+        [pane,other].forEach((el,i) => {
+          const end = rect(el);
+          if (!end.width || !end.height) return;
+          el.animate([{transformOrigin:'0 0',transform:map(end,before[i])},
+                      {transformOrigin:'0 0',transform:'none'}],
+                     {duration:310,easing:'cubic-bezier(.2,.85,.28,1.08)'});
+        });
+      }
+      function cancel() { finish(false); }
+      abort.signal.addEventListener('abort',cancel,{once:true});
+      listen('pointermove',move);
+      listen('pointerup',e => { if (e.pointerId === down.pointerId) finish(true); });
+      listen('pointercancel',cancel);
+      listen('lostpointercapture',cancel);
+      listen('blur',e => { if (e.target === window) cancel(); });
+      listen('resize',cancel);
+      listen('TabClose',cancel);
+      listen('keydown',e => { if (e.key === 'Escape') { if (active) e.preventDefault(); cancel(); } });
+      listen('dragstart',e => { e.preventDefault(); e.stopImmediatePropagation(); });
+    },opts);
+  }
+
   function init() {
     if (destroyed) return;
     if (!window.gBrowser || !window.gZenWorkspaces) { startupTimer = setTimeout(init, 250); return; }
@@ -8381,6 +8506,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
     Services.prefs.setBoolPref('zen.splitView.enable-drag-over-split',false);
     Services.prefs.setBoolPref('zen.pinned-tab-manager.restore-pinned-tabs-to-pinned-url',true);
     gBrowser.tabContainer.tabDragAndDrop._clearDragOverSplit?.();
+    installSplitDrag();
     installModSettings();
     const folderPreview = document.getElementById('zen-folder-tabs-popup');
     if (folderPreview) {
