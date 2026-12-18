@@ -2,7 +2,7 @@
 // @name           Zen Tidy Tabs
 // @description    Rule-based tab grouping with native Zen folders.
 // @include        main
-// @version        0.14.91
+// @version        0.14.86
 // ==/UserScript==
 (() => {
   'use strict';
@@ -72,102 +72,200 @@
       !tab.hasAttribute('zen-essential') && !tab.hasAttribute('zen-empty-tab') &&
       !tab.hasAttribute('zen-glance-tab') && !tab.group;
   }
-  const siteDefinitions = [
-    ['chatgpt','ChatGPT','#087f68','https://chatgpt.com/?q=','gpt'],
-    ['perplexity','Perplexity','#096c75','https://www.perplexity.ai/search?q=','pplx'],
-    ['claude','Claude','#a84727','https://claude.ai/new?q=','cl'],
-    ['genius','Genius','#ffff64','https://genius.com/search?q=','gen'],
-    ['pinterest','Pinterest','#c80022','https://www.pinterest.com/search/pins/?q=','pin'],
-    ['youtube','YouTube','#d90000','https://www.youtube.com/results?search_query=','yt'],
-    ['spotify','Spotify','#1ed760','https://open.spotify.com/search/','sp'],
-    ['linkedin','LinkedIn','#0a66c2','https://www.linkedin.com/search/results/all/?keywords=','li'],
-    ['x','X','#151515','https://x.com/search?q=','x'],
-    ['reddit','Reddit','#c63800','https://www.reddit.com/search/?q=','rd'],
-    ['behance','Behance','#1769ff','https://www.behance.net/search/projects?search=','be']
+  const bangs = [
+    ['chatgpt','ChatGPT','#087f68','https://chatgpt.com/?q=','gpt','Ask ChatGPT'],
+    ['perplexity','Perplexity','#096c75','https://www.perplexity.ai/search?q=','pplx','Ask Perplexity'],
+    ['claude','Claude','#a84727','https://claude.ai/new?q=','cl','Ask Claude'],
+    ['genius','Genius','#ffff64','https://genius.com/search?q=','gen','Genius'],
+    ['pinterest','Pinterest','#c80022','https://www.pinterest.com/search/pins/?q=','pin','Pinterest'],
+    ['youtube','YouTube','#d90000','https://www.youtube.com/results?search_query=','yt','YouTube'],
+    ['spotify','Spotify','#1ed760','https://open.spotify.com/search/','sp','Spotify'],
+    ['linkedin','LinkedIn','#0a66c2','https://www.linkedin.com/search/results/all/?keywords=','li','LinkedIn'],
+    ['x','X','#151515','https://x.com/search?q=','x','X'],
+    ['reddit','Reddit','#c63800','https://www.reddit.com/search/?q=','rd','Reddit']
   ];
-  // Zen 1.27b resolves a candidate by keyword, then looks it up by ID
-  // in the result provider. Keep both paths on the same native records.
-  function extendSites(service) {
-    const key = Symbol.for('ztt.siteSearch');
-    let shared = service[key];
-    if (!shared) {
-      shared = { match:service.match, getById:service.getById, owners:new Set() };
-      service[key] = shared;
-    }
-    const sites = siteDefinitions.map(([id,name,color,prefix,alias]) => {
-      const native = shared.getById.call(service,id === 'x' ? 'twitter' : id);
-      return native || {id,name,color,domains:[new URL(prefix).hostname.replace(/^www\./,'')],
-        keywords:[id,alias],searchUrl:prefix+'{searchTerms}'};
-    });
-    const keywords = new Map(), domains = new Map();
-    sites.forEach((site,i) => {
-      const [id,,,,alias] = siteDefinitions[i];
-      for (const word of [id,alias]) keywords.set(word,site);
-      for (const host of site.domains) domains.set(host,site);
-      if (id === 'spotify') domains.set('spotify.com',site);
-    });
-    const owner = {
-      match(typed,value) {
-        const word = typed.trim().toLowerCase();
-        const host = value.trim().toLowerCase().replace(/^(?:https?:\/\/)?(?:www\.)?/,'').replace(/\/$/,'');
-        return keywords.get(word) || domains.get(word) || domains.get(host) || shared.match.call(service,typed,value);
-      },
-      getById(id) {
-        return shared.getById.call(service,id) || sites.find(site=>site.id===id) || null;
-      }
-    };
-    shared.owners.add(owner);
-    // The module is shared across windows. Never leave a closed window's
-    // callbacks installed when another browser window remains open.
-    Object.assign(service,owner);
-    return { sites, release() {
-      shared.owners.delete(owner);
-      const next = [...shared.owners].at(-1);
-      for (const method of ['match','getById']) {
-        if (service[method] === owner[method]) service[method] = (next || shared)[method];
-      }
-      if (!next) delete service[key];
-    }};
+  function matchBangs(value) {
+    const match = /^@([a-z]*)(\s[\s\S]*)?$/i.exec(value);
+    if (!match) return [];
+    const prefix = match[1].toLowerCase();
+    return bangs.filter(([key, , , , alias]) =>
+      [key,alias].some(token => match[2] ? token === prefix : token.startsWith(prefix))
+    );
+  }
+  function bangURL(service, query) {
+    return service[3] + encodeURIComponent(query.trim());
   }
 
-  function installFloatSearch() {
+  function findBangTab(tabs,url,selected,workspace) {
+    const host = new URL(url).hostname.replace(/^www\./,'');
+    let best = null, score = -1;
+    for (const tab of tabs) {
+      const essential = tab.hasAttribute('zen-essential');
+      if ((!essential && !tab.pinned && !tab.hasAttribute('pinned')) || tab.closing || !tab.linkedBrowser ||
+          tab.hasAttribute('zia-essential-proxy') || tab.hasAttribute('zen-glance-tab')) continue;
+      const matches = [tab._zenPinnedInitialState?.entry?.url,tab.linkedBrowser.currentURI?.spec,tab.linkedBrowser.browsingContext?.currentURI?.spec].some(spec => {
+        if (!spec) return false;
+        try {
+          const {hostname,protocol} = new URL(spec);
+          return ['http:','https:'].includes(protocol) &&
+            (hostname === host || hostname === 'www.'+host ||
+             (host === 'youtube.com' && hostname === 'm.youtube.com') ||
+             (host === 'reddit.com' && hostname === 'old.reddit.com') ||
+             (host === 'x.com' && ['twitter.com','www.twitter.com'].includes(hostname)));
+        } catch { return false; }
+      });
+      if (!matches) continue;
+      const space = tab.getAttribute('zen-workspace-id');
+      const rank = (tab === selected ? 4 : 0) + (!space || space === workspace ? 2 : 0) + Number(essential);
+      if (rank > score) { best = tab; score = rank; }
+    }
+    return best;
+  }
+
+  function submitBang(bar,url) {
+    const floating = bar.hasAttribute('zen-newtab');
+    const source = gBrowser.selectedTab;
+    const tabs = new Set([...gBrowser.tabs, ...document.querySelectorAll(
+      '.tabbrowser-tab:is([pinned],[zen-essential])'
+    )]);
+    const target = findBangTab(tabs,url,source,window.gZenWorkspaces?.activeWorkspace);
+    function navigate() {
+      if (destroyed) return;
+      if (target?.isConnected && !target.closing && target.linkedBrowser) {
+        gBrowser.selectedTab = target;
+        target.linkedBrowser.loadURI(Services.io.newURI(url), {
+          triggeringPrincipal: Services.scriptSecurityManager.getSystemPrincipal()
+        });
+        target.linkedBrowser.focus();
+      } else {
+        window.openTrustedLinkIn(url,floating ? 'tab' : 'current',{
+          userContextId: source.userContextId || 0
+        });
+      }
+    }
+    // Zen caches the field on dismissal. Finish as a picked result before
+    // switching tabs, keeping the destination URL out of the search field.
+    bar.value = '';
+    if (floating && bar._zenHandleUrlbarClose) {
+      bar._zenHandleUrlbarClose(true,true);
+      // Zen removes zen-newtab and reverts the input on the next task.
+      window.setTimeout(navigate,0);
+    } else {
+      bar.view.close({elementPicked:true});
+      bar.handleRevert();
+      navigate();
+    }
+  }
+
+  function installBangs() {
     const bar = window.gURLBar;
     const input = bar?.inputField;
     if (!input) return;
-    const {signal} = abort;
-    const footer = node('div','ztt-search-footer');
-    const go = node('button','ztt-go','Go');
-    go.type = 'button';
-    footer.append(go);
-    bar.append(footer);
-    function sync() {
-      bar.toggleAttribute('ztt-site-mode',!!bar.searchMode?.zenSiteSearch);
-      go.disabled = !input.value.trim();
+    const tag = node('span','ztt-bang-tag');
+    const menu = node('div','ztt-bang-menu');
+    menu.setAttribute('role','listbox');
+    const panel = node('div','ztt-bang-panel');
+    panel.append(menu);
+    bar.querySelector('.urlbar-input-container').after(panel);
+    (input.closest('.urlbar-input-box') || input).before(tag);
+    const opts = {capture:true,signal:abort.signal};
+    let active, choices = [], index = 0;
+    function paint(el,[key,label,color]) {
+      el.textContent = label;
+      el.style.backgroundColor = color;
+      el.style.color = ['genius','spotify'].includes(key) ? '#111' : '#fff';
     }
-    try {
-      const {ZenSiteSearch} = ChromeUtils.importESModule('resource:///modules/ZenSiteSearch.sys.mjs');
-      const registry = extendSites(ZenSiteSearch);
-      signal.addEventListener('abort',registry.release,{once:true});
-    } catch(error) {
-      console.error('[Zen Tidy Tabs] Site search unavailable',error);
+    function reset() {
+      active = null;
+      choices = [];
+      index = 0;
+      bar.removeAttribute('ztt-bang');
+      menu.replaceChildren();
+      tag.textContent = '';
     }
-    go.addEventListener('mousedown',e=>e.preventDefault(),{signal});
-    go.addEventListener('click',event=>{
-      if (input.value.trim()) bar.handleCommand(event);
-    },{signal});
-    input.addEventListener('input',sync,{signal});
-    const watch = new MutationObserver(sync);
-    watch.observe(bar,{attributes:true,attributeFilter:['open','breakout-extend','searchmode','usertyping','pageproxystate']});
-    input.addEventListener('keyup',sync,{signal});
-    bar.addEventListener('searchmodechanged',sync,{signal});
-    sync();
-    signal.addEventListener('abort',()=>{
-      watch.disconnect(); bar.removeAttribute("ztt-site-mode"); footer.remove();
+    function select(service,query = '') {
+      reset();
+      active = service;
+      paint(tag,service);
+      bar.setAttribute('ztt-bang','active');
+      input.value = query;
+      input.setSelectionRange(query.length,query.length);
+    }
+    function highlight() {
+      Array.from(menu.children).forEach((row,i) => row.setAttribute('aria-selected',String(i === index)));
+    }
+    input.addEventListener('input',event => {
+      if (active) {
+        event.stopImmediatePropagation();
+        return;
+      }
+      reset();
+      if (!input.value.startsWith('@')) return;
+      event.stopImmediatePropagation();
+      bar.controller?.stopQuery?.();
+      choices = matchBangs(input.value);
+      if (choices.length && /\s/.test(input.value)) {
+        select(choices[0],input.value.replace(/^@\S+\s+/, ''));
+        return;
+      }
+      bar.setAttribute('ztt-bang','menu');
+      for (const service of choices) {
+        const row = node('div','ztt-bang-row');
+        row.setAttribute('role','option');
+        const badge = node('span','ztt-bang-tag');
+        paint(badge,service);
+        row.append(badge,node('span','',service[5]));
+        row.onmousedown = e => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          select(service);
+        };
+        menu.append(row);
+      }
+      menu.scrollTop = 0;
+      highlight();
+    },opts);
+    window.addEventListener('keydown',event => {
+      if (event.target !== input || event.isComposing || !bar.hasAttribute('ztt-bang')) return;
+      const key = event.key;
+      if (key === 'Escape' || (active && key === 'Backspace' && !input.selectionEnd)) {
+        reset();
+        input.value = '';
+        input.dispatchEvent(new InputEvent('input',{bubbles:true}));
+      } else if (!active && !choices.length) {
+        if (!['Enter','ArrowUp','ArrowDown','Tab'].includes(key)) return;
+      } else if (!active && ['ArrowDown','ArrowUp'].includes(key)) {
+        index = (index + (key === 'ArrowDown' ? 1 : -1) + choices.length) % choices.length;
+        highlight();
+        menu.children[index]?.scrollIntoView({block:'nearest'});
+      } else if (!active && ['Enter','Tab',' '].includes(key)) {
+        select(choices[index]);
+      } else if (active && key === 'Enter') {
+        if (input.value.trim()) {
+          const url = bangURL(active,input.value);
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          reset();
+          submitBang(bar,url);
+          return;
+        }
+      } else if (!active || !['ArrowUp','ArrowDown','Tab'].includes(key)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    },opts);
+    input.addEventListener('blur',() => {
+      if (bar.hasAttribute('ztt-bang')) {
+        reset();
+        bar.handleRevert?.();
+      }
+    },opts);
+    abort.signal.addEventListener('abort',() => {
+      reset(); tag.remove(); panel.remove();
     },{once:true});
   }
 
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { classify, groupTabs, eligible, RULES, extendSites }; return;
+    module.exports = { classify, groupTabs, eligible, RULES, matchBangs, bangURL, findBangTab }; return;
   }
   if (location.href !== 'chrome://browser/content/browser.xhtml') return;
   window.ZenTidyTabs?.destroy();
@@ -7184,94 +7282,24 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
       list-style-image:url("chrome://browser/skin/zen-icons/search-glass.svg")!important;
       -moz-context-properties:fill; fill:currentColor; opacity:.65; }
     #urlbar:not([breakout-extend]) #urlbar-input { text-indent:2px!important; }
-    #urlbar .ztt-search-footer { display:none; }
-    :root #urlbar[breakout-extend][zen-floating-urlbar="true"] {
-      width:min(680px,calc(100vw - 32px))!important;
-      min-width:0!important;
-      --urlbar-container-height:64px!important;
-      --urlbarview-separator-color:transparent!important;
-      --ztt-paper:light-dark(#fff,#222224);
-      --ztt-ink:light-dark(#232427,#f6f6f7);
-      --ztt-muted:color-mix(in srgb,var(--ztt-ink) 10%,transparent);
-      &, & .urlbar-background { border-radius:38px!important; corner-shape:superellipse(1.6); }
-      & .urlbar-background {
-        background:var(--ztt-paper)!important;
-        outline:1px solid var(--ztt-muted)!important;
-        box-shadow:0 2px 5px #0000000a,0 12px 38px #00000010!important;
-      }
-      & .urlbar-input-container { padding-inline:16px!important; }
-      & #urlbar-input { font:500 17px/1.4 system-ui!important; color:var(--ztt-ink)!important; }
-      &[ztt-site-mode] :is(#identity-box,#urlbar-searchmode-switcher,.urlbar-searchmode-switcher,.searchmode-switcher) { display:none!important; }
-      & .urlbarView { margin-inline:8px!important; width:auto!important; align-self:stretch; border:0!important; }
-      & .urlbarView-results {
-        border-top:0!important; padding-block:0!important; max-height:264px!important;
-        max-height:clamp(44px,round(down,44vh,44px),264px)!important;
-        scroll-snap-type:y mandatory;
-        overflow-y:auto!important; scrollbar-width:thin;
-      }
-      & .urlbarView-row {
-        --urlbarview-row-padding-block:0px;
-        --urlbarview-row-min-height:40px;
-        border:0!important; border-radius:13px!important; margin-block:0 4px!important;
-        scroll-snap-align:start;
-        color:light-dark(#111a2c,#f5f6fa)!important;
-        &:not(:is([type="tip"],[type="dynamic"],[type="rich-search"],[row-label])) {
-          box-sizing:border-box; height:40px!important; min-height:40px!important; padding-block:0!important;
-          & :is(.urlbarView-row-inner,.urlbarView-no-wrap,.urlbarView-row-body-top,.urlbarView-row-body-top-no-wrap) {
-            align-items:center!important; flex-wrap:nowrap!important; min-width:0!important;
-          }
-          & .urlbarView-no-wrap { flex-basis:auto!important; flex-shrink:1!important; }
-          &[has-url]:not([type$="tab"]) .urlbarView-no-wrap { max-width:70%!important; }
-          & :is(.urlbarView-title,.urlbarView-url,.urlbarView-action,.urlbarView-title-separator) {
-            line-height:22px!important; align-self:center!important; margin-block:0!important;
-          }
-          & :is(.urlbarView-title,.urlbarView-url) {
-            min-width:0!important; white-space:nowrap!important; overflow:hidden!important;
-            text-overflow:ellipsis!important; mask-image:none!important;
-          }
-          & .urlbarView-url { flex:1 1 auto!important; color:light-dark(#60697a,#c1c6d0)!important; }
-          & .urlbarView-url strong { font-weight:inherit!important; }
-          & .urlbarView-row-inner { padding-inline:14px!important; }
-          & .urlbarView-row-inner { min-height:40px!important; padding-block:0!important; box-sizing:border-box; }
-        }
-        & :is(.urlbarView-title,.urlbarView-action,.urlbarView-url) { font-size:14px!important; }
-        &:hover { background:var(--ztt-muted)!important; }
-        &[selected] {
-          background:light-dark(#e1e2e4,#45474e)!important;
-          & * { color:light-dark(#10192c,#fff)!important; }
-          & :is(.urlbarView-action,.urlbarView-url,.urlbarView-action *), & .urlbarView-title-separator::before {
-            color:light-dark(#505969,#dbe0ec)!important; opacity:1!important;
-          }
-          & .urlbarView-favicon { background:transparent!important; }
-        }
-      }
-      & .urlbarView-row :is(.urlbarView-favicon,.urlbarView-type-icon,.urlbarView-icon,.urlbarView-action-favicon) { display:none!important; }
-      & #urlbar-search-mode-indicator { padding:5px 10px!important; border-radius:999px!important; corner-shape:round!important; }
-      & #urlbar-search-mode-indicator-title { font-size:14px!important; }
-      /* Zen's first site result is the navigation target. Keep it in the
-         controller for Enter and Go, without displaying the Visit row. */
-      &[ztt-site-mode] .urlbarView-results > .urlbarView-row:nth-child(1 of .urlbarView-row),
-      & .urlbar-go-button { display:none!important; }
-      & .ztt-search-footer {
-        position:relative!important; z-index:2; display:flex!important; justify-content:flex-end;
-        flex:none; padding:8px 16px 16px; pointer-events:auto;
-      }
-      & .ztt-search-footer .ztt-go {
-        appearance:none!important; display:grid!important; place-items:center;
-        box-sizing:border-box; flex:none; width:46px!important; height:46px!important;
-        min-width:46px!important; min-height:46px!important; padding:0!important; margin:0!important;
-        border:0!important; border-radius:50%!important; corner-shape:round!important;
-        background:light-dark(#464648,#f4f4f6)!important; color:var(--ztt-paper)!important;
-        font:600 15px/1 system-ui!important; opacity:1!important; cursor:pointer;
-        &:enabled:hover { filter:brightness(1.12); }
-        &:enabled:active { scale:.96; }
-        &:disabled {
-          background:light-dark(#e9e9ec,#39393d)!important;
-          color:light-dark(#69696f,#aaaab0)!important; cursor:default;
-        }
-      }
+    :root #urlbar[ztt-bang="active"] #identity-box > #identity-icon-box,
+    #urlbar[ztt-bang="active"] :is(#identity-box, #urlbar-searchmode-switcher, .urlbar-searchmode-switcher) {
+      display:none!important;
     }
-    #zen-urlbar-underlay { border-radius:38px!important; corner-shape:superellipse(1.6); }
+    #urlbar .urlbarView-row :is(.urlbarView-favicon,.urlbarView-type-icon,.urlbarView-icon),
+    #urlbar[ztt-bang] .urlbarView, #urlbar:not([ztt-bang="active"]) .urlbar-input-container .ztt-bang-tag,
+    #urlbar .ztt-bang-panel:has(> .ztt-bang-menu:empty) { display:none!important; }
+    #urlbar .ztt-bang-panel {
+      position:relative; margin:0 10px; padding:10px 0;
+      border-top:1px solid color-mix(in srgb,currentColor 10%,transparent);
+    }
+    #urlbar .ztt-bang-menu { --ztt-bang-row-height:41px;
+      position:relative; box-sizing:content-box; max-height:min(50vh, calc(5 * var(--ztt-bang-row-height)));
+      overflow-y:auto; overscroll-behavior:contain; }
+    #urlbar .ztt-bang-row { box-sizing:border-box; height:var(--ztt-bang-row-height); display:flex; align-items:center; gap:10px; padding:8px 12px; border-radius:10px; }
+    #urlbar .ztt-bang-row:is(:hover,[aria-selected="true"]) { background:color-mix(in srgb,currentColor 8%,transparent); }
+    #urlbar .ztt-bang-tag { display:inline-flex; align-self:center; flex:none; padding:3px 9px; border-radius:10px; font:600 14px/19px system-ui; }
+    #urlbar .urlbar-input-container .ztt-bang-tag { margin-inline-end:8px; }
     #urlbar { --ztt-address-ink:light-dark(#929292,#aaa); }
     #urlbar:is(:hover,:focus-within) { --ztt-address-ink:light-dark(#111,#f4f4f4); }
     #urlbar #urlbar-input, #urlbar #urlbar-input::placeholder {
@@ -8403,7 +8431,7 @@ tab-group[split-view-group]:has(.tabbrowser-tab[zia-split-of]) {
         if (folderPreview.openPopup === openBesideFolder) delete folderPreview.openPopup;
       }, {once:true});
     }
-    installFloatSearch();
+    installBangs();
     installGlanceToolbar();
     installGlanceMotion();
     installPlaybackIndicators();
